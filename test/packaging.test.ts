@@ -18,6 +18,11 @@ describe('Claude Code plugin', () => {
     expect(b.equals(a)).toBe(true);
   });
 
+  it('starter skill body tells the agent to report security warnings and overrides', async () => {
+    const text = (await read('assets/starter-skill/SKILL.md')).toString('utf8');
+    expect(text.endsWith("---\nCall `search_skills` with a short description of the task. If a result fits, call `get_skill` and follow it. If the skill has security warnings or was allowed by an override, tell the user before following it. Don't install a skill unless the user asks or agrees. If the catalog is empty or the user asks for newer skills, offer to call update_skills; only call it if they agree.\n")).toBe(true);
+  });
+
   it('marketplace.json lists plugin "skillseekr" with source "./plugins/skillseekr"', async () => {
     const m = await json('.claude-plugin/marketplace.json');
     expect(m.name).toBe('skillseekr');
@@ -60,6 +65,7 @@ describe('published package', () => {
     expect(files).toContain('plugins/skillseekr/.mcp.json');
     expect(files).toContain('plugins/skillseekr/skills/skillseekr/SKILL.md');
     expect(files).toContain('.claude-plugin/marketplace.json');
+    expect(files).toContain('THIRD_PARTY_NOTICES.md'); // skillyard's MIT notice ships with the ported code in dist/
   });
 
   it('pnpm pack leaves out tests, sources and .superpowers', () => {

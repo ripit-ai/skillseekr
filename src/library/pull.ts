@@ -310,6 +310,9 @@ async function pullLocked(
     const manifest: Manifest = {
       version: MANIFEST_VERSION, updatedAt: now, configHash: configHash(text),
       sources, includes, overrides: res.overrides, problems: [...problems],
+      // Only the includes' policy is stored: the local config's allow/block/trust is read fresh on every load.
+      policy: res.policy.sources.flatMap((p) => (p.source.kind === 'include'
+        ? [{ name: p.source.name, via: p.source.via, file: p.source.file, allow: p.allow, block: p.block }] : [])),
     };
     try {
       await pullFs.writeManifest(libDir, manifest);

@@ -3,10 +3,16 @@ import { resolve, sep, isAbsolute } from 'node:path';
 import type { DiscoveredSkill } from './discover.js';
 import type { ResolvedRegistry, Override } from '../resolve/resolve.js';
 import type { Problem } from '../types.js';
+import { CLEAN, type Security, type SecurityStatus } from '../policy/evaluate.js';
+import { EMPTY_POLICY, type Policy } from '../policy/types.js';
 import { Bm25Index } from './search.js';
-import { MAX_FILE_BYTES } from './limits.js';
+import { MAX_FILE_BYTES, SNIFF_BYTES } from './limits.js';
+import type { Finding } from '../scan/scan.js';
 
-export interface SkillRecord extends DiscoveredSkill { registry: string; via: string[]; ref?: string; sha?: string; instructions?: string }
+/** `quality`: skill-quality findings (`quality/*`), never part of `security` (P2-R20). */
+export interface SkillRecord extends DiscoveredSkill { registry: string; via: string[]; ref?: string; sha?: string; instructions?: string; security: Security; quality: Finding[] }
+/** A discovered skill with its verdict; a skill without one is CLEAN with no quality findings (catalogs built directly, as in Phase 1 tests). */
+export type CatalogSkill = DiscoveredSkill & { security?: Security; quality?: Finding[] };
 export type Lookup = { kind: 'found'; skill: SkillRecord } | { kind: 'ambiguous'; ids: string[] } | { kind: 'missing' };
 export type FileRead =
   | { kind: 'text'; content: string }
@@ -16,9 +22,26 @@ export type FileRead =
 export interface SearchHit {
   id: string; name: string; description: string; registry: string; via: string[]; score: number;
   overrode: Array<{ registry: string; via: string[] }>;
+  security: { status: SecurityStatus; allowedBy?: string; allowedRules?: string[]; warnings: number };
+  /** Number of quality findings (P2-R20); not security warnings. */
+  quality: number;
 }
 
-const SNIFF_BYTES = 8192;
+/**
+ * Why a blocked skill is refused, as a fragment without a prefix or a final period: the deny entry and its reason, or
+ * the first critical finding's rule and place. Callers write "<prefix>: <reason>." (Minor 2).
+ */
+export function blockedReason(sec: Security): string {
+  const by = sec.blockedBy;
+  if (by?.kind === 'deny') {
+    const what = 'id' in by.entry ? `id ${by.entry.id}` : `content_hash ${by.entry.content_hash}`;
+    const where = by.source.kind === 'local' ? 'the local config' : `policy include "${by.source.name}"`;
+    return `a block entry (${what}) in ${where}: ${by.entry.reason.trim().replace(/\.+$/, '')}`;
+  }
+  const f = sec.findings.find((x) => x.severity === 'critical');
+  return f ? `${f.rule} in ${f.file}:${f.line}` : 'a critical finding';
+}
+
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export class Catalog {
@@ -26,12 +49,17 @@ export class Catalog {
   readonly overrides: Override[];
   readonly problems: Problem[];
   readonly stale: boolean;
+  readonly policy: Policy;
+  /** Where scan results are cached, when the engine built this catalog; installed-copy scans use it. */
+  readonly cacheDir?: string;
   private readonly ids = new Map<string, SkillRecord>();
   private index?: Bm25Index;
+  /** Skills search may return: everything but blocked ones, which are also left out of the index. */
+  private readonly searchable: SkillRecord[];
 
   constructor(
-    perRegistry: Array<{ registry: ResolvedRegistry; ref?: string; sha?: string; skills: DiscoveredSkill[] }>,
-    overrides: Override[], problems: Problem[], stale: boolean,
+    perRegistry: Array<{ registry: ResolvedRegistry; ref?: string; sha?: string; skills: CatalogSkill[] }>,
+    overrides: Override[], problems: Problem[], stale: boolean, policy: Policy = EMPTY_POLICY, cacheDir?: string,
   ) {
     const skillOverrides: Override[] = [];
     for (const r of perRegistry) {
@@ -45,7 +73,7 @@ export class Catalog {
             by: { registry: r.registry.name, via: r.registry.via },
           });
         }
-        const rec: SkillRecord = { ...s, registry: r.registry.name, via: r.registry.via };
+        const rec: SkillRecord = { ...s, registry: r.registry.name, via: r.registry.via, security: s.security ?? CLEAN, quality: s.quality ?? [] };
         if (r.ref !== undefined) rec.ref = r.ref;
         if (r.sha !== undefined) rec.sha = r.sha;
         if (instructions !== undefined) rec.instructions = instructions;
@@ -56,6 +84,14 @@ export class Catalog {
     this.overrides = [...overrides, ...skillOverrides];
     this.problems = problems;
     this.stale = stale;
+    this.policy = policy;
+    if (cacheDir !== undefined) this.cacheDir = cacheDir;
+    this.searchable = this.skills.filter((s) => s.security.status !== 'blocked');
+  }
+
+  /** Blocked skills, sorted by id. They stay findable by lookup/byId so callers can explain the refusal. */
+  blocked(): SkillRecord[] {
+    return this.skills.filter((s) => s.security.status === 'blocked');
   }
 
   /** Exact skill-id match only (no bare-name fallback): for installed markers, whose id must still exist. */
@@ -77,6 +113,7 @@ export class Catalog {
   }
 
   async readFile(skill: SkillRecord, relPath: string): Promise<FileRead> {
+    if (skill.security.status === 'blocked') return { kind: 'refused', reason: `skill is blocked: ${blockedReason(skill.security)}` };
     if (relPath === '') return { kind: 'refused', reason: 'empty path' };
     if (relPath.includes('\0')) return { kind: 'refused', reason: 'path contains NUL' };
     if (isAbsolute(relPath) || relPath.startsWith('/') || relPath.startsWith('\\')) {
@@ -104,6 +141,8 @@ export class Catalog {
     if (!st) return { kind: 'refused', reason: 'empty path' };
     if (st.isDirectory()) return { kind: 'refused', reason: 'path is a directory' };
     if (!st.isFile()) return { kind: 'refused', reason: 'not a regular file' };
+    // Only files that were listed (and so hashed and scanned) are served: e.g. a fetched root .skillseekr.json is not.
+    if (!skill.files.includes(parts.join('/'))) return { kind: 'refused', reason: 'file is not part of the scanned skill' };
     if (st.size > MAX_FILE_BYTES) return { kind: 'too_large', size: st.size, path: target };
 
     try {
@@ -124,15 +163,21 @@ export class Catalog {
   }
 
   search(query: string, limit = 10): SearchHit[] {
-    this.index ??= new Bm25Index(this.skills);
+    this.index ??= new Bm25Index(this.searchable);
     const scores = this.index.scores(query);
     const hits: SearchHit[] = [];
-    this.skills.forEach((s, i) => {
+    this.searchable.forEach((s, i) => {
       const score = scores[i]!;
       if (score > 0) {
         hits.push({
           id: s.id, name: s.name, description: s.description, registry: s.registry, via: s.via, score,
           overrode: this.overridesFor(s.id).map((o) => o.replaced),
+          security: {
+            status: s.security.status,
+            ...(s.security.allowedBy ? { allowedBy: s.security.allowedBy.label, allowedRules: [...s.security.allowedBy.rules] } : {}),
+            warnings: s.security.findings.filter((f) => f.severity === 'warning').length,
+          },
+          quality: s.quality.length,
         });
       }
     });

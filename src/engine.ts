@@ -2,9 +2,11 @@ import { readFile, stat } from 'node:fs/promises';
 import type { Ctx } from './context.js';
 import { Catalog } from './catalog/catalog.js';
 import { loadConfig } from './config/load.js';
-import { catalogFromManifest, readProblems, type RegistryView } from './library/catalog.js';
+import { readProblems, type RegistryView } from './library/catalog.js';
 import { configHash, manifestFile, readManifest, type Manifest } from './library/manifest.js';
+import { securedCatalog, type SecureDeps } from './library/secure.js';
 import { configPath, libraryDir } from './paths.js';
+import { EMPTY_POLICY } from './policy/types.js';
 import type { IncludeInfo, Override } from './resolve/resolve.js';
 import type { Config, Problem } from './types.js';
 
@@ -17,6 +19,8 @@ export interface Engine {
   registries(): Promise<{ registries: RegistryView[]; includes: IncludeInfo[]; overrides: Override[]; problems: Problem[] }>;
   library(): Promise<{ dir: string; manifest?: Manifest }>;
 }
+/** `scan` replaces the scanner (tests); every skill still gets a verdict. */
+export type EngineDeps = SecureDeps;
 
 export const LIBRARY_EMPTY = "the skill library is empty; run 'skillseekr update'";
 export const CONFIG_CHANGED = "the config changed since the last update; run 'skillseekr update' to apply it";
@@ -40,8 +44,11 @@ async function fileStamp(file: string): Promise<string> {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Reads serve the library only: no resolution, no fetch, no request. A config edit takes effect at the next update. */
-export function createEngine(ctx: Ctx): Engine {
+/**
+ * Reads serve the library only: no resolution, no fetch, no request. A config edit takes effect at the next update,
+ * except the local allow/block/trust, which apply at the next load (the memo reloads when the config file changes).
+ */
+export function createEngine(ctx: Ctx, deps: EngineDeps = {}): Engine {
   let memo: { promise: Promise<Loaded>; done?: Loaded } | undefined;
 
   async function loadInner(): Promise<Loaded> {
@@ -55,11 +62,11 @@ export function createEngine(ctx: Ctx): Engine {
     const manifest = await readManifest(dir);
 
     // The manifest holds the local config's problems as of the last update; the current config's replace them.
-    const fromConfig = (p: Problem) => p.code.startsWith('config/') && p.file === config.path;
+    const fromConfig = (p: Problem) => (p.code.startsWith('config/') || p.code.startsWith('policy/')) && p.file === config.path;
     const problems: Problem[] = [...config.problems];
     if (!manifest) {
       problems.push({ level: 'error', code: 'library/empty', message: LIBRARY_EMPTY });
-      return { catalog: new Catalog([], [], problems, false), views: [], includes: [], overrides: [], problems, dir, stamps };
+      return { catalog: new Catalog([], [], problems, false, EMPTY_POLICY), views: [], includes: [], overrides: [], problems, dir, stamps };
     }
     problems.push(...readProblems(manifest).filter((p) => !fromConfig(p)));
     if (config.exists) {
@@ -68,8 +75,10 @@ export function createEngine(ctx: Ctx): Engine {
         problems.push({ level: 'warning', code: 'library/config-changed', message: CONFIG_CHANGED });
       }
     }
-    const { catalog, views, includes } = catalogFromManifest(dir, manifest, problems);
-    return { catalog, views, includes, overrides: catalog.overrides, problems, dir, manifest, stamps };
+    // Every skill is scanned and judged against the current policy before it reaches the catalog.
+    const secured = await securedCatalog(ctx, config, dir, manifest, problems, deps);
+    const { catalog, views, includes } = secured;
+    return { catalog, views, includes, overrides: catalog.overrides, problems: secured.problems, dir, manifest, stamps };
   }
 
   async function load(): Promise<Loaded> {
@@ -79,7 +88,7 @@ export function createEngine(ctx: Ctx): Engine {
       const problems: Problem[] = [{ level: 'error', code: 'engine/load-failed', message: `loading the catalog failed unexpectedly: ${msg(e)}` }];
       let dir = '';
       try { dir = libraryDir(ctx); } catch { /* keep '' */ }
-      return { catalog: new Catalog([], [], problems, false), views: [], includes: [], overrides: [], problems, dir };
+      return { catalog: new Catalog([], [], problems, false, EMPTY_POLICY), views: [], includes: [], overrides: [], problems, dir };
     }
   }
 

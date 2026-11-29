@@ -3,12 +3,14 @@ import type { Ctx } from '../context.js';
 import { fetchGithubFile } from '../sources/github.js';
 import { fetchHttpBody } from '../sources/http.js';
 import { normUrl } from '../library/layout.js';
+import { policyProblemKey } from '../policy/parse.js';
+import type { Policy } from '../policy/types.js';
 import type { Config, IncludeEntry, Problem, RegistriesFile, RegistryEntry, SourceEntry } from '../types.js';
 
 export interface ResolvedRegistry { name: string; entry: SourceEntry; via: string[]; trusted: boolean /* true iff declared directly in local config */ }
 export interface Override { kind: 'registry' | 'skill'; key: string; replaced: { registry: string; via: string[] }; by: { registry: string; via: string[] } }
 export interface IncludeInfo { name: string; via: string[]; entry: IncludeEntry; sha?: string; stale: boolean; policy: boolean /* entry.policy && depth===1 */ }
-export interface Resolution { registries: ResolvedRegistry[]; includes: IncludeInfo[]; overrides: Override[]; problems: Problem[]; stale: boolean }
+export interface Resolution { registries: ResolvedRegistry[]; includes: IncludeInfo[]; overrides: Override[]; problems: Problem[]; stale: boolean; policy: Policy }
 
 export type IncludeLoad = { text: string; sha?: string; stale: boolean; problems: Problem[] } | { error: Problem };
 /** Supplies the text of one included registries file. `trusted` is true iff the entry is declared in the local config. */
@@ -55,6 +57,11 @@ export async function resolve(config: Config, loader: IncludeLoader): Promise<Re
   const overrides: Override[] = [];
   const hoisted = new Map<string, ResolvedRegistry>();
   let stale = false;
+  const policySeen = new Set<string>();
+  const policy: Policy = {
+    sources: [{ source: { kind: 'local', file: config.path }, allow: config.policy.allow, block: config.policy.block }],
+    trust: config.policy.trust,
+  };
 
   type Loaded = Exclude<IncludeLoad, { error: Problem }> & { parsed: RegistriesFile };
 
@@ -123,9 +130,18 @@ export async function resolve(config: Config, loader: IncludeLoader): Promise<Re
         continue;
       }
 
+      const honoured = entry.policy && depth === 1;
+      /** Minor 4: a policy include that gave no policy (fetch or parse failed) is a security problem of its own. */
+      const policyUnavailable = (why: string): void => {
+        problems.push({
+          level: 'error', code: 'policy/source-unavailable', registry: name, via, file: fileLabel(entry),
+          message: `policy include "${name}" (${fileLabel(entry)}) could not be ${why}, so its block entries are NOT in force (and its allow entries do not apply)`,
+        });
+      };
       const r = await load(entry, id, lvl.trusted);
       if ('error' in r) {
         problems.push({ ...r.error, registry: name, via, file: r.error.file ?? lvl.file });
+        if (honoured) policyUnavailable('loaded');
         continue;
       }
       for (const p of r.problems) problems.push({ ...p, registry: name, via, file: p.file ?? lvl.file });
@@ -136,13 +152,33 @@ export async function resolve(config: Config, loader: IncludeLoader): Promise<Re
 
       const file = fileLabel(entry);
       const { parsed } = r;
-      for (const p of parsed.problems) {
+      const unparsed = parsed.problems.some((p) => p.code === 'config/parse-error');
+      if (honoured && unparsed) policyUnavailable('parsed');
+      for (const p0 of parsed.problems) {
+        let p = p0;
+        const pk = p0.code === 'policy/invalid-entry' ? policyProblemKey(p0) : undefined;
+        if (pk && (pk === 'trust' || !honoured)) {
+          p = { ...p0, level: 'warning', message: `${p0.message.replace(/ Skipped\.$/, '')} ${pk} in this file is ignored anyway (${pk === 'trust' ? 'only the local config may set trust' : 'only the local config and policy:true includes from it may ' + pk}). Skipped.` };
+        }
         problems.push({ ...p, registry: p.registry ?? name, via: p.registry ? [...via, p.registry] : via, file: p.file ?? file });
       }
+      const ignored = (key: 'allow' | 'block' | 'trust', code: string, rule: string): void => {
+        problems.push({
+          level: 'warning', code, registry: name, via, file,
+          message: `${key} entries in ${file} are ignored (${rule})`,
+        });
+      };
+      const pol = parsed.policy;
+      if (honoured) { if (!unparsed && !policySeen.has(id)) { policySeen.add(id); policy.sources.push({ source: { kind: 'include', name, via, file }, allow: pol.allow, block: pol.block }); } }
+      else {
+        if (Object.keys(pol.allow).length > 0) ignored('allow', 'policy/ignored-allow', 'only the local config and policy:true includes from it may allow');
+        if (pol.block.length > 0) ignored('block', 'policy/ignored-block', 'only the local config and policy:true includes from it may block');
+      }
+      if (pol.trust.length > 0) ignored('trust', 'policy/ignored-trust', 'only the local config may set trust');
       await walk(parsed.registries, { trusted: false, depth, via, file, seen: new Set([...lvl.seen, id]) });
     }
   };
 
   await walk(config.registries, { trusted: true, depth: 0, via: [], file: config.path, seen: new Set() });
-  return { registries: [...hoisted.values()], includes, overrides, problems, stale };
+  return { registries: [...hoisted.values()], includes, overrides, problems, stale, policy };
 }

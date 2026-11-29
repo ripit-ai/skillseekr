@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { Catalog } from '../catalog/catalog.js';
+import { Catalog, type CatalogSkill } from '../catalog/catalog.js';
+import type { Policy } from '../policy/types.js';
 import type { IncludeInfo } from '../resolve/resolve.js';
 import type { Problem, SourceEntry } from '../types.js';
 import type { Manifest } from './manifest.js';
@@ -25,22 +26,24 @@ export function readProblems(m: Manifest): Problem[] {
 }
 
 /**
- * The catalog a manifest describes, built in the manifest's source order (so "last wins" and the skill
- * overrides come out as in resolution). Skill folders are made absolute under libDir. `problems` defaults
+ * The catalog a manifest describes. Without `secured` its skills carry no verdict (the Catalog treats them as
+ * clean), so reads and installs must use `securedCatalog` (./secure.ts) instead. Built in the manifest's source
+ * order (so "last wins" and the skill overrides come out as in resolution). Skill folders are made absolute under libDir. `problems` defaults
  * to the manifest's, as reads report them.
  */
 export function catalogFromManifest(
   libDir: string, m: Manifest, problems: Problem[] = readProblems(m),
+  secured?: { skills: CatalogSkill[][] /* per source, in manifest order */; policy: Policy; cacheDir: string },
 ): { catalog: Catalog; views: RegistryView[]; includes: IncludeInfo[] } {
   const stale = m.sources.some((s) => s.stale) || m.includes.some((i) => i.stale);
   const catalog = new Catalog(
-    m.sources.map((s) => ({
+    m.sources.map((s, i) => ({
       registry: { name: s.name, entry: s.entry, via: s.via, trusted: s.trusted },
-      skills: s.skills.map((k) => ({ ...k, dir: join(libDir, k.dir) })),
+      skills: secured ? secured.skills[i]! : s.skills.map((k) => ({ ...k, dir: join(libDir, k.dir) })),
       ...(s.entry.type === 'github' ? { ref: s.entry.ref } : {}),
       ...(s.sha !== undefined ? { sha: s.sha } : {}),
     })),
-    m.overrides, problems, stale,
+    m.overrides, problems, stale, secured?.policy, secured?.cacheDir,
   );
   const views: RegistryView[] = m.sources.map((s) => {
     const e = s.entry;

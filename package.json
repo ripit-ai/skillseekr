@@ -21,7 +21,8 @@
     "dist",
     "assets",
     "plugins",
-    ".claude-plugin"
+    ".claude-plugin",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "publishConfig": {
     "access": "public"
