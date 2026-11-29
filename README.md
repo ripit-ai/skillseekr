@@ -11,16 +11,14 @@ This README is for developers who install and use skillseekr, and for registry o
 Requires Node 22.12 or later.
 
 ```sh
-npm i -g github:ripit-ai/skillseekr
+npm i -g @ripit-ai/skillseekr
 # or, with Volta
-volta install github:ripit-ai/skillseekr
+volta install @ripit-ai/skillseekr
+# or, with pnpm
+pnpm add -g @ripit-ai/skillseekr
 ```
 
-Installing from GitHub runs the `prepare` script (`tsc`), so it builds `dist/` on your machine.
-
-> **pnpm:** `pnpm add -g github:ripit-ai/skillseekr` refuses to run a git-hosted package's build script unless that exact tarball is listed in `allowBuilds`, and the entry changes with every commit. Use npm or Volta for the global install until the package is published to a registry.
-
-> **npm name:** the package is not published to npm yet. The npm name `skillseekr` should be registered as a placeholder so nobody else takes it. Until then, install from GitHub as above.
+The command is `skillseekr`. To run the latest commit instead, install from GitHub with `npm i -g github:ripit-ai/skillseekr`; that runs the `prepare` script (`tsc`), so it builds `dist/` on your machine. (pnpm refuses a git-hosted package's build script unless that exact tarball is listed in `allowBuilds`, so use npm or Volta for that.)
 
 ## Set up your tools
 
@@ -406,6 +404,17 @@ pnpm run build   # tsc -> dist/
 pnpm test
 pnpm run lint
 ```
+
+### Releasing
+
+Publishing to npm is done by [`.github/workflows/publish.yml`](.github/workflows/publish.yml) when a GitHub release is published:
+
+1. Merge what you want to release to `main`.
+2. Create a GitHub release from `main` with the tag `v<version>` (for example `v0.2.0`). The tag is the version: the workflow writes it into `package.json` and the plugin's `plugin.json` before running lint, tests and the build, then publishes with provenance. The `version` committed in `package.json` is not used for releases, so there is nothing to bump. A tag that isn't a version is refused. A version with a prerelease suffix (`v0.2.0-beta.1`) is published under the `next` dist-tag.
+
+To check a release without publishing, run the workflow by hand (Actions → publish → Run workflow) with "dry-run" ticked.
+
+Auth uses npm trusted publishing, so there is no npm token in the repo. One-time setup on npmjs.com, in the package settings under "Trusted publisher": GitHub Actions, organization `ripit-ai`, repository `skillseekr`, workflow `publish.yml`, environment `npm`. If the package doesn't exist on npm yet, publish the first version by hand (`npm publish --access public`), or add an `NPM_TOKEN` repository secret for the first run and delete it once trusted publishing is set up.
 
 ## Credits
 

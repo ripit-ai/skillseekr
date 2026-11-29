@@ -1,0 +1,90 @@
+name: publish
+
+# Publishes @ripit-ai/skillseekr to npm when a GitHub release is published.
+# Auth is npm trusted publishing (OIDC): no long-lived token. It must be set up once on npmjs.com
+# (package settings > Trusted publisher: GitHub Actions, ripit-ai/skillseekr, workflow publish.yml,
+# environment npm). Until then, an NPM_TOKEN repository secret is used if present.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Build and pack, but do not publish'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11
+      # The release tag is the version: package.json and plugin.json are stamped with it before anything
+      # runs, so the tests (plugin.json must match package.json) and the tarball see the released version.
+      - name: Set the version from the tag
+        id: version
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${REF#refs/tags/}" != "$REF" ]; then
+            version="${REF_NAME#v}"
+          elif [ "$DRY_RUN" = "true" ]; then
+            version=$(node -p "require('./package.json').version")
+            echo "dry run on $REF: using package.json's version $version"
+          else
+            echo "::error::publishing needs a release tag such as v1.2.3; this run is on $REF"
+            exit 1
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::the tag $REF_NAME is not a version (expected v1.2.3 or v1.2.3-beta.1)"
+            exit 1
+          fi
+          VERSION="$version" node -e '
+            const fs = require("node:fs");
+            for (const f of ["package.json", "plugins/skillseekr/.claude-plugin/plugin.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = process.env.VERSION;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A prerelease (1.2.0-beta.1) goes to the "next" dist-tag, never "latest".
+          case "$version" in *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;; *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;; esac
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm test
+      - run: pnpm run build
+
+      - name: Show the package contents
+        run: npm pack --dry-run
+
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          DIST_TAG: ${{ steps.version.outputs.dist-tag }}
+        run: |
+          args=(--access public --provenance --tag "$DIST_TAG")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          npm publish "${args[@]}"

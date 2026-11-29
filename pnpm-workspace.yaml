@@ -1,0 +1,5 @@
+# Install native binaries (TypeScript 7's compiler) for macOS and Linux as well as this machine, so one
+# node_modules works both on a Mac and in a Linux VM that shares the project folder.
+supportedArchitectures:
+  os: [current, darwin, linux]
+  cpu: [current, arm64, x64]
