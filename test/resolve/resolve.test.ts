@@ -211,6 +211,37 @@ describe('resolve', () => {
     expect(r.problems).toEqual([{ level: 'error', code: 'library/rejected', message: 'nope', registry: 'bad', via: ['bad'], file: config.path }]);
   });
 
+  it('Minor 4: a policy include that cannot be fetched or parsed is an error problem saying its blocks are not in force', async () => {
+    const block = { block: [{ id: 'evil', reason: 'r', added: '2026-11-14' }] };
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }), Q: ghInclude('q', { policy: true }), N: ghInclude('n'), G: ghInclude('g', { policy: true }) },
+      repos: {
+        'o/q': { refs: { main: SHA }, commits: { [SHA]: { 'registries.jsonc': '{ "registries": { , ' } } },
+        'o/n': { refs: { main: SHA }, commits: { [SHA]: { 'registries.jsonc': '{ broken' } } },
+        'o/g': repoWith({}, block),
+      },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    const un = r.problems.filter((p) => p.code === 'policy/source-unavailable');
+    expect(un.map((p) => [p.level, p.registry, p.via, p.file])).toEqual([
+      ['error', 'P', ['P'], 'github:o/p@main:registries.jsonc'],
+      ['error', 'Q', ['Q'], 'github:o/q@main:registries.jsonc'],
+    ]);
+    expect(un[0]!.message).toContain('could not be loaded, so its block entries are NOT in force');
+    expect(un[1]!.message).toContain('could not be parsed, so its block entries are NOT in force');
+    expect(r.policy.sources.map((x) => x.source.kind === 'include' ? x.source.name : 'local')).toEqual(['local', 'G']);
+  });
+
+  it('Minor 4: a policy include served from the library\'s stale copy is honoured, with no source-unavailable problem', async () => {
+    const { config } = await setup({ local: { P: ghInclude('p', { policy: true }) }, repos: {} });
+    const text = JSON.stringify({ registries: {}, block: [{ id: 'evil', reason: 'r', added: '2026-11-14' }] });
+    const stale: IncludeLoader = async () => ({ text, stale: true, problems: [] });
+    const r = await resolve(config, stale);
+    expect(r.stale).toBe(true);
+    expect(r.problems.map((p) => p.code)).toEqual([]);
+    expect(r.policy.sources[1]).toMatchObject({ source: { kind: 'include', name: 'P' }, block: [{ id: 'evil' }] });
+  });
+
   it('passes config problems through', async () => {
     const { config, ctx } = await setup({ local: { z: gh('z') } });
     config.problems.push({ level: 'error', code: 'config/invalid-entry', message: 'bad', file: config.path });
@@ -294,5 +325,184 @@ describe('resolve', () => {
       level: 'error', code: 'resolve/include-failed', registry: 'boom', via: ['boom'], file: config.path,
     })]);
     expect(r.problems[0].message).toContain('kaboom');
+  });
+});
+
+describe('resolve policy', () => {
+  const H = `sha256:${'b'.repeat(64)}`;
+  const KEY = `ed25519:${'A'.repeat(43)}`;
+  const allowOf = (n: string) => ({ [n]: { content_hash: H, rules: ['r/1'], reason: 'why', added: '2026-11-14' } });
+  const blockOf = (id: string) => [{ id, reason: 'bad', added: '2026-11-20' }];
+  const trustOf = (o: string) => [{ owner: o, public_keys: [KEY] }];
+  const policyKeys = (n: string) => ({ allow: allowOf(n), block: blockOf(n), trust: trustOf(n) });
+  const codes = (r: { problems: Array<{ code: string }> }) => r.problems.map((p) => p.code);
+
+  /** Builds a config whose local file also carries the given policy keys. */
+  async function withLocal(local: Entries, extra: Record<string, unknown>, repos: FakeSpec) {
+    const s = await setup({ local, repos });
+    const parsed = parseRegistriesFile(file(local, extra), { file: s.config.path, isLocalConfig: true });
+    return { ...s, config: { ...s.config, ...parsed } };
+  }
+
+  it('local allow/block/trust are honoured', async () => {
+    const { config, ctx } = await withLocal({}, policyKeys('loc'), {});
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.problems).toEqual([]);
+    expect(r.policy.trust).toEqual(trustOf('loc'));
+    expect(r.policy.sources).toEqual([{ source: { kind: 'local', file: config.path }, allow: allowOf('loc'), block: blockOf('loc') }]);
+  });
+
+  it('no policy keys gives one empty local source', async () => {
+    const { config, ctx } = await setup({ local: {} });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy).toEqual({ sources: [{ source: { kind: 'local', file: config.path }, allow: {}, block: [] }], trust: [] });
+  });
+
+  it('policy:true depth-1 include contributes allow and block with source {kind:include, name}', async () => {
+    const { config, ctx } = await withLocal({ P: ghInclude('p', { policy: true }) }, policyKeys('loc'), {
+      'o/p': repoWith({}, { allow: allowOf('pol'), block: blockOf('pol') }),
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.problems).toEqual([]);
+    expect(r.policy.sources).toHaveLength(2);
+    expect(r.policy.sources[0]?.source.kind).toBe('local');
+    expect(r.policy.sources[1]).toEqual({
+      source: { kind: 'include', name: 'P', via: ['P'], file: 'github:o/p@main:registries.jsonc' },
+      allow: allowOf('pol'), block: blockOf('pol'),
+    });
+    expect(r.policy.trust).toEqual(trustOf('loc'));
+  });
+
+  it('allow/block in a non-policy include are ignored and reported', async () => {
+    const { config, ctx } = await setup({
+      local: { N: ghInclude('n') },
+      repos: { 'o/n': repoWith({}, { allow: allowOf('n'), block: blockOf('n') }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy.sources).toHaveLength(1);
+    expect(codes(r)).toEqual(['policy/ignored-allow', 'policy/ignored-block']);
+    expect(r.problems[0]).toMatchObject({
+      level: 'warning', registry: 'N', via: ['N'], file: 'github:o/n@main:registries.jsonc',
+      message: 'allow entries in github:o/n@main:registries.jsonc are ignored (only the local config and policy:true includes from it may allow)',
+    });
+  });
+
+  it('warns once per key per file, not per entry', async () => {
+    const two = { ...allowOf('a'), ...allowOf('b') };
+    const { config, ctx } = await setup({
+      local: { N: ghInclude('n') },
+      repos: { 'o/n': repoWith({}, { allow: two, block: [...blockOf('a'), ...blockOf('b')] }) },
+    });
+    expect(codes(await resolve(config, onlineIncludeLoader(ctx)))).toEqual(['policy/ignored-allow', 'policy/ignored-block']);
+  });
+
+  it('allow/block in a depth-2 include under a policy include are ignored and reported', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }) },
+      repos: {
+        'o/p': repoWith({ D: ghInclude('d', { policy: true }) }),
+        'o/d': repoWith({}, { allow: allowOf('d'), block: blockOf('d') }),
+      },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy.sources).toHaveLength(2);
+    expect(r.policy.sources.every((s) => Object.keys(s.allow).length === 0 && s.block.length === 0)).toBe(true);
+    expect(codes(r)).toEqual(['policy/ignored-allow', 'policy/ignored-block']);
+    expect(r.problems[0]).toMatchObject({ registry: 'D', via: ['P', 'D'], file: 'github:o/d@main:registries.jsonc' });
+  });
+
+  it('trust in any included file is ignored and reported', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }), N: ghInclude('n') },
+      repos: { 'o/p': repoWith({}, { trust: trustOf('p') }), 'o/n': repoWith({}, { trust: trustOf('n') }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy.trust).toEqual([]);
+    expect(codes(r)).toEqual(['policy/ignored-trust', 'policy/ignored-trust']);
+    expect(r.problems.map((p) => p.registry)).toEqual(['P', 'N']);
+  });
+
+  it('policy:true in an included file has no effect', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }) },
+      repos: {
+        'o/p': repoWith({ D: ghInclude('d', { policy: true }) }),
+        'o/d': repoWith({}, { block: blockOf('d') }),
+      },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.includes.map((i) => [i.name, i.policy])).toEqual([['P', true], ['D', false]]);
+    expect(r.policy.sources.map((s) => s.source.kind)).toEqual(['local', 'include']);
+  });
+
+  it('invalid policy entries in an include are reported with registry and via', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }) },
+      repos: { 'o/p': repoWith({}, { block: [{ id: 'x' }] }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.problems).toMatchObject([{ code: 'policy/invalid-entry', level: 'error', registry: 'P', via: ['P'] }]);
+  });
+});
+
+describe('resolve policy review fixes', () => {
+  const H = `sha256:${'b'.repeat(64)}`;
+  const allowOf = (n: string) => ({ [n]: { content_hash: H, rules: ['r/1'], reason: 'why', added: '2026-11-14' } });
+  const blockOf = (id: string) => [{ id, reason: 'bad', added: '2026-11-20' }];
+  const codes = (r: { problems: Array<{ code: string }> }) => r.problems.map((p) => p.code);
+
+  it('invalid entries in a non-policy include are warnings, not errors', async () => {
+    const { config, ctx } = await setup({
+      local: { N: ghInclude('n') },
+      repos: { 'o/n': repoWith({}, { block: [{ id: 'x' }], allow: { a: 1 }, trust: [{ owner: 'o' }] }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.problems).toHaveLength(3);
+    expect(r.problems.every((p) => p.code === 'policy/invalid-entry' && p.level === 'warning' && p.registry === 'N')).toBe(true);
+    expect(r.problems[0]?.message).toContain('ignored');
+  });
+
+  it('invalid block entries in a honoured policy include stay errors; invalid trust there is a warning', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }) },
+      repos: { 'o/p': repoWith({}, { block: [{ id: 'x' }], trust: [{ owner: 'o' }] }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.problems.map((p) => p.level)).toEqual(['error', 'warning']);
+  });
+
+  it('a file included twice at depth 1 with policy:true contributes once', async () => {
+    const { config, ctx } = await setup({
+      local: { P1: ghInclude('p', { policy: true }), P2: ghInclude('p', { policy: true }) },
+      repos: { 'o/p': repoWith({}, { block: blockOf('p') }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy.sources.map((s) => s.source.kind)).toEqual(['local', 'include']);
+    expect(r.problems).toEqual([]);
+  });
+
+  it('same file at depth 1 with policy and again deeper: deeper copy ignored and warned, depth-1 honoured once', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }), Q: ghInclude('q') },
+      repos: {
+        'o/p': repoWith({}, { allow: allowOf('p'), block: blockOf('p') }),
+        'o/q': repoWith({ Deep: ghInclude('p', { policy: true }) }),
+      },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.policy.sources).toHaveLength(2);
+    expect(r.policy.sources[1]?.source).toMatchObject({ name: 'P' });
+    expect(codes(r)).toEqual(['policy/ignored-allow', 'policy/ignored-block']);
+    expect(r.problems[0]).toMatchObject({ registry: 'Deep', via: ['Q', 'Deep'] });
+  });
+
+  it('an include loop contributes no extra policy', async () => {
+    const { config, ctx } = await setup({
+      local: { P: ghInclude('p', { policy: true }) },
+      repos: { 'o/p': repoWith({ Again: ghInclude('p', { policy: true }) }, { block: blockOf('p') }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(codes(r)).toEqual(['resolve/include-loop']);
+    expect(r.policy.sources).toHaveLength(2);
   });
 });

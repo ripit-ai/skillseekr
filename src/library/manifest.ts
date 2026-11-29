@@ -1,10 +1,12 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { applyEdits, modify, parseTree } from 'jsonc-parser';
 import { z } from 'zod';
 import type { DiscoveredSkill } from '../catalog/discover.js';
 import type { IncludeEntry, Problem, SourceEntry } from '../types.js';
 import type { Override } from '../resolve/resolve.js';
+import type { AllowEntry, BlockEntry } from '../policy/types.js';
 
 export const MANIFEST_VERSION = 1;
 
@@ -17,13 +19,30 @@ export interface IncludeRecord {
   name: string; via: string[]; entry: IncludeEntry; policy: boolean; stale: boolean;
   sha?: string; file?: string; textHash?: string; etag?: string; fetchedAt?: string;
 }
+/** The allow and block entries of one honoured policy include (policy: true, declared in the local config), as of the update. */
+export interface PolicyRecord { name: string; via: string[]; file: string; allow: Record<string, AllowEntry>; block: BlockEntry[] }
 export interface Manifest {
   version: 1; updatedAt: string; configHash: string;
   sources: SourceRecord[]; includes: IncludeRecord[]; overrides: Override[]; problems: Problem[];
+  /** Absent in a manifest written before policy includes were stored: reads then report the policy as unavailable. */
+  policy?: PolicyRecord[];
 }
 
-/** SHA-256 (hex) of the config file text an update resolved. */
-export const configHash = (text: string): string => createHash('sha256').update(text).digest('hex');
+/** Top-level config keys that apply on every read, not at update time, so editing them never makes the library out of date. */
+const READ_TIME_KEYS = ['allow', 'block', 'trust'] as const;
+
+/**
+ * SHA-256 (hex) of the config file text an update resolved, without the top-level allow/block/trust keys
+ * (`skillseekr block` and friends take effect at once). Text that doesn't parse is hashed as is.
+ */
+export function configHash(text: string): string {
+  let t = text;
+  const root = parseTree(text);
+  if (root?.type === 'object') {
+    for (const key of READ_TIME_KEYS) t = applyEdits(t, modify(t, [key], undefined, {}));
+  }
+  return createHash('sha256').update(t).digest('hex');
+}
 
 export const manifestFile = (libDir: string): string => join(libDir, 'manifest.json');
 
@@ -56,6 +75,30 @@ const skill = z.object({
   id: z.string(), name: z.string(), description: z.string(), dir: relPath,
   files: z.array(z.string()), contentHash: z.string(), warnings: z.array(z.string()),
 });
+const hash = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const allowEntry = z.object({ content_hash: hash, rules: z.array(z.string()), reason: z.string(), added: z.string() });
+const blockEntry = z.union([
+  z.object({ id: z.string(), reason: z.string(), added: z.string() }),
+  z.object({ content_hash: hash, reason: z.string(), added: z.string() }),
+]);
+const policyRecord = z.object({
+  name: z.string(), via: z.array(z.string()), file: z.string(),
+  // Built by hand into a null-prototype object, like the parser's: an allow key such as "__proto__" stays a plain key.
+  allow: z.unknown().transform((v, ctx) => {
+    const out = Object.create(null) as Record<string, AllowEntry>;
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+      ctx.addIssue({ code: 'custom', message: 'allow must be an object' });
+      return z.NEVER;
+    }
+    for (const [k, e] of Object.entries(v)) {
+      const r = allowEntry.safeParse(e);
+      if (!r.success) { ctx.addIssue({ code: 'custom', message: `invalid allow entry ${JSON.stringify(k)}` }); return z.NEVER; }
+      out[k] = r.data;
+    }
+    return out;
+  }),
+  block: z.array(blockEntry),
+});
 const manifestSchema = z.object({
   version: z.literal(MANIFEST_VERSION), updatedAt: z.string(), configHash: z.string(),
   sources: z.array(z.object({
@@ -70,6 +113,7 @@ const manifestSchema = z.object({
   })),
   overrides: z.array(z.object({ kind: z.enum(['registry', 'skill']), key: z.string(), replaced: ref, by: ref })),
   problems: z.array(problem),
+  policy: z.array(policyRecord).optional(),
 });
 
 export async function readManifest(libDir: string): Promise<Manifest | undefined> {

@@ -11,7 +11,7 @@ export function printUpdateSummary(io: Io, report: UpdateReport): void {
   for (const c of report.changes) io.out(`  ${MARK[c.change]} ${c.id} (${c.registry})\n`);
 }
 
-/** Install results: the table and hints (text mode only), failures and the missing-from-catalog hint (stderr, always). */
+/** Install results: the table and hints (text mode only), failures, blocked skills and the missing-from-catalog hint (stderr, always). */
 export function printInstallResults(io: Io, report: UpdateReport, o: { text: boolean; none: boolean }): void {
   const { installs } = report;
   if (o.text) {
@@ -20,7 +20,7 @@ export function printInstallResults(io: Io, report: UpdateReport, o: { text: boo
       if (installs.some((r) => r.result === 'skipped-modified')) io.out('modified installs were skipped; use --force to overwrite them\n');
     } else if (o.none) io.out('no skills installed\n');
   }
-  for (const f of installs.filter((r) => r.result === 'failed')) io.err(`${f.name}: ${f.message} (${f.dir})\n`);
+  for (const f of installs.filter((r) => r.result === 'failed' || r.result === 'blocked')) io.err(`${f.name}: ${f.message} (${f.dir})\n`);
   if (installs.some((r) => r.result === 'missing-from-catalog')) {
     io.err("hint: some installed skills are no longer in the catalog (registry removed, renamed or failing); check 'skillseekr registries'\n");
   }
@@ -36,6 +36,8 @@ export function registerUpdate(program: Command, cli: Cli): void {
       });
       const { installs } = report;
       const failed = installs.filter((r) => r.result === 'failed');
+      // Minor 3: an installed copy that is itself blocked fails the run; a blocked catalog version alone does not.
+      const blockedCopies = installs.filter((r) => r.result === 'blocked' && r.copy);
       if (isJson(cmd)) printJson(cli.io, report);
       else {
         if (!report.aborted) printUpdateSummary(cli.io, report);
@@ -45,5 +47,8 @@ export function registerUpdate(program: Command, cli: Cli): void {
       if (!report.aborted && name !== undefined && opts.installs !== false && installs.length === 0) throw new CliError(`"${name}" is not installed`);
       if (report.aborted || errorProblems(report.problems).length > 0) throw new CliError('the library update reported errors (see above)');
       if (failed.length > 0) throw new CliError(`${failed.length} skill(s) failed to update`);
+      if (blockedCopies.length > 0) {
+        throw new CliError(`${blockedCopies.length} installed ${blockedCopies.length === 1 ? 'copy is' : 'copies are'} blocked; remove ${blockedCopies.length === 1 ? 'it' : 'them'}`);
+      }
     });
 }

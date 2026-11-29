@@ -26,3 +26,8 @@ export function relativeLibraryValues(ctx: Ctx, configured?: string): Array<{ fr
   return [{ from: '$SKILLSEEKR_LIBRARY', value: ctx.env.SKILLSEEKR_LIBRARY }, { from: 'library.dir', value: configured }]
     .filter((x): x is { from: string; value: string } => !!x.value && !isAbsolute(expandHome(x.value, ctx.home)));
 }
+
+/** Where scan results are cached, by content hash and rules version: ~/.skillseekr/scan-cache. Never inside the library. */
+export function scanCacheDir(ctx: Ctx): string {
+  return join(ctx.home, '.skillseekr', 'scan-cache');
+}
