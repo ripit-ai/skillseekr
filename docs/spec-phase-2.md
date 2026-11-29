@@ -6,7 +6,7 @@
 
 ### When it runs
 
-- **At index time,** after a skill is fetched and **before** it can appear in search results, be fetched with `get_skill`, or be installed. This applies to every registry.
+- **When the library is loaded,** after `skillseekr update` has pulled a skill into the local library and **before** it can appear in search results, be fetched with `get_skill`, or be installed (including the install refresh that `update` runs). This applies to every registry. *(Changed when Phase 2 was merged with the skill library: skills reach the machine only through `update`, and every read scans what the library holds.)*
 - **Results are cached by `(content hash, rules version)`**, so unchanged skills aren't rescanned. A new skillseekr release with new rules rescans everything automatically.
 - **Installed skills are rescanned** on `update`, `list`, and `doctor`. A skill already in a tool's folder is loaded by that tool without skillseekr involved, so skillseekr can't block it at load time. Instead it reports it loudly and offers `skillseekr remove`. Blocking at load time would need session-start hooks (see [[#Parked: per-project manifest (.skillseekr.yml)]]).
 - **Registry owners can run the same scanner** in their own CI (`skillseekr scan --gate critical`) if they want. That's their choice. The runtime scan doesn't depend on it.
@@ -54,7 +54,7 @@ The rules are **fixed checks shipped with skillseekr**: no AI model and no netwo
 
 - **Critical finding → blocked.** The skill is **left out of search results**, `get_skill` and `install_skill` refuse it and name the rule and the file and line that matched, and the CLI `install` refuses it too. `skillseekr show <id>` and `doctor` list blocked skills and their findings.
 - **Warning → allowed but flagged.** `get_skill` returns the skill with its warnings, and the starter skill tells the agent to mention them to the user before following it. `show` displays them.
-- **The scan sits between fetching and use.** Fetched content stays in the cache as inert data. Nothing in a blocked skill's folder is ever handed to an agent.
+- **The scan sits between fetching and use.** Fetched content stays in the library as inert data. Nothing in a blocked skill's folder is ever handed to an agent.
 
 ### Deny list (`block`)
 
@@ -79,7 +79,7 @@ The scanner only catches known patterns. When a person spots something bad, they
 - **An explicit deny can't be overridden.** A `block` entry beats every `allow`, wherever either comes from. No CLI flag, `--force`, or local config can unblock it. The only way to lift it is to remove the entry where it was added.
 - **Where `block` entries are honoured:** the user's own local config, and the root of any registries file the local config includes with `policy: true` (which applies to everyone including it that way). `block` anywhere else is ignored, so a third-party list can't hide entries by deny-listing a competitor.
 - **Blocking by ID or by content:** blocking by **ID** covers every version, now and future. Blocking by **content hash** covers that exact content under any ID, which catches the same malicious skill copied into other registries.
-- **Effects:** a blocked skill is left out of search, and `get_skill`, `read_skill_file`, `install_skill`, and `install` all refuse it. **Installed copies** are flagged by `list`, `update`, and `doctor`, which offer `skillseekr remove`. It takes effect within the cache TTL (`ttl_seconds`, default one hour), or straight away with `skillseekr sync`.
+- **Effects:** a blocked skill is left out of search, and `get_skill`, `read_skill_file`, `install_skill`, and `install` all refuse it. **Installed copies** are flagged by `list`, `update`, and `doctor`, which offer `skillseekr remove`. A local entry takes effect at the next catalog load, with no update. An entry in a `policy` registries file takes effect at the next `skillseekr update`, which stores the include's entries in the library manifest.
 - **Agents can't add or remove `block` entries.** Unlike `allow`, adding a local block is low-risk, so `skillseekr block <id> --reason …` needs no typed confirmation.
 
 ### Overrides (`allow`)
@@ -115,7 +115,7 @@ A **read-only** scan of any folder, with the same rules and the same output. Wit
 
 ### Signed skills
 
-*Detects tampering after content was signed: a compromised account or token pushing to a registry that follows a branch, or a tampered local cache.*
+*Detects tampering after content was signed: a compromised account or token pushing to a registry that follows a branch, or a tampered library copy.*
 
 - **The format:** an **ed25519 signature over a sorted list of each file's path and SHA-256** for each skill, stored next to the skill as `.skillseekr-signature.json` (excluded from the list). This is the scheme skillyard uses (`src/sign.js`).
 - **What skillseekr provides:** `skillseekr keys create`, `skillseekr sign <skill-dir> --key …`, and verification at runtime. **Whether and how a registry's owners sign its skills** (in CI on merge, by hand, not at all) **is up to its owners.**
@@ -153,7 +153,7 @@ Bring in skillyard's `examples/` set (MIT): 12 deliberately bad skills, each pai
 - [ ] **P2-5:** Overridden and warning-flagged skills are labelled everywhere they appear.
 - [ ] **P2-6:** A test set of known-bad skills (one or more per rule group) is all blocked. A test set of legitimate skills, including security-themed ones, produces no blocks beyond an agreed false-positive budget.
 - [ ] **P2-7:** Scanning runs offline, and rescanning an unchanged catalog with an unchanged rules version does no work.
-- [ ] **P2-8:** A `block` entry, local or from a `policy` registries file, by ID or by content hash, removes the skill from search and makes `get_skill`, `read_skill_file`, `install_skill`, and `install` refuse it within the cache TTL, or straight away after `sync`. Installed copies are flagged. **No `allow` entry, flag, or `--force` lifts a block.**
+- [ ] **P2-8:** A `block` entry, local or from a `policy` registries file, by ID or by content hash, removes the skill from search and makes `get_skill`, `read_skill_file`, `install_skill`, and `install` refuse it: a local entry at the next catalog load, an include's entry after the next `update`. Installed copies are flagged. **No `allow` entry, flag, or `--force` lifts a block.**
 - [ ] **P2-9:** The skillyard good examples, and skills that only quote dangerous patterns in code blocks, comments, or defensive sentences, aren't blocked (warnings only). Hidden Unicode, private keys, and real tokens are blocked wherever they appear.
 - [ ] **P2-10:** Every remote-code rule (`bash <(curl …)`, `iex (iwr …)`, download then run, `npx github:…`, `pip install git+…`, `import()` from a URL, encoded `eval`) has a failing fixture, and it's blocked.
 - [ ] **P2-11:** `skillseekr scan` with no arguments reports on every tool and plugin skill folder, including skills skillseekr didn't install, and changes nothing. `--gate critical` exits non-zero when there's a critical finding.

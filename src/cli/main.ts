@@ -21,7 +21,6 @@ import { registerShow } from './commands/show.js';
 import { registerSign } from './commands/sign.js';
 import { registerDoctor } from './commands/doctor.js';
 import { registerSetup } from './commands/setup.js';
-import { registerSync } from './commands/sync.js';
 import { registerUpdate } from './commands/update.js';
 import { registerValidate } from './commands/validate.js';
 import { CliError, type Cli, type Io } from './output.js';
@@ -31,7 +30,7 @@ export type { Io } from './output.js';
 /** Command registrars, in help order. */
 export const commands: Array<(program: Command, cli: Cli) => void> = [
   registerSetup, registerSearch, registerShow, registerInstall, registerRemove, registerList, registerOutdated,
-  registerUpdate, registerBlock, registerAllow, registerRegistries, registerSync, registerDoctor, registerScan, registerValidate, registerKeys, registerSign, registerMcp,
+  registerUpdate, registerBlock, registerAllow, registerRegistries, registerDoctor, registerScan, registerValidate, registerKeys, registerSign, registerMcp,
 ];
 
 function version(): string {

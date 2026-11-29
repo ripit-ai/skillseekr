@@ -1,12 +1,25 @@
 // Scan results cached by (content hash, RULES_VERSION): unchanged content is never rescanned, and a release with
 // new rules rescans everything because its results live under a new version folder.
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { writeCacheFile } from '../cache/state.js';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { RULES_VERSION } from './rules.js';
 import type { Finding, ScanResult } from './scan.js';
 
 const HEX = /^[0-9a-f]{64}$/;
+
+/** Atomic: a unique temp file in the same dir, then rename over the target (readers never see a partial file). */
+async function writeCacheFile(file: string, data: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    await writeFile(tmp, data, { mode: 0o600 });
+    await rename(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
 
 const isFinding = (f: unknown): f is Finding => {
   if (typeof f !== 'object' || f === null) return false;

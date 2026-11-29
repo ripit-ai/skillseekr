@@ -35,13 +35,13 @@ Test file paths are relative to the repo root. Rules, values and commands are do
 - `test/install/installer.test.ts` > "P2-1: installing a blocked skill throws blocked and creates nothing"
 - `test/cli/cli.test.ts` > "P2-8: block by id removes the skill from search and install exits 1; unblock restores it" (CLI `install` refusal)
 - `test/e2e/stdio.test.ts` > "a skill with curl | sh is hidden from search and get_skill returns the blocked shape" (built binary over real stdio: rule `download-and-run/curl-pipe-shell`, file `scripts/x.sh`, line 1)
-- Every registry type. `github` (the GitHub path, through the fake GitHub API): `test/engine.test.ts` > "P2-1: a skill with curl | sh in a script is absent from search; lookup finds it blocked with rule, file and line", "a blocked skill served from the index and scan caches by a fresh engine" (pinned SHA), "a blocked skill on a stale load (re-check fails, the cache is used)" and "P2-2: a branch ref that advances to a commit with a critical is blocked after TTL expiry, without sync". `http`: `test/engine.test.ts` > "a blocked skill from an http registry".
+- Every registry type. `github` (the GitHub path, through the fake GitHub API): `test/engine.test.ts` > "P2-1: a skill with curl | sh in a script is absent from search; lookup finds it blocked with rule, file and line", "a blocked skill served from the scan cache by a fresh engine" (pinned SHA), "a blocked skill whose registry failed the last update (the library copy is served stale)" and "P2-2: a branch ref that advances to a commit with a critical is blocked after the next update". The `update` install refresh uses the same scanned catalog: `test/cli/cli.test.ts` > "Minor 3: update exits 1 when an installed copy is itself blocked, 0 when only the catalog version is". `http`: `test/engine.test.ts` > "a blocked skill from an http registry".
 - Renamed and extensionless scripts (P2-R19): `test/scan/bypass.test.ts` > "the review probe (scripts/setup run by bash) is critical without a NUL", "... with a NUL on line 2", "an extensionless file is a script even when nothing runs it", "a renamed script run as `%s` gets the script rules", "an interpreter-run file is lexed as that language: shell joins, no foreign docstrings", "binary only with a NUL in the first line, a binary magic number or a binary extension".
 - `test/mcp/server.test.ts` > "T8: get_skill on a blocked skill by bare name, or by a name shared with a blocked skill, never returns the body".
 
 ## P2-2: an update that adds a critical pattern is blocked on its own
 
-- `test/engine.test.ts` > "P2-2: a branch ref that advances to a commit with a critical is blocked after TTL expiry, without sync"
+- `test/engine.test.ts` > "P2-2: a branch ref that advances to a commit with a critical is blocked after the next update"
 - `test/install/installer.test.ts` > "P2-2: catalog moves to blocked v2: update is blocked, copy untouched, list shows the old copy clean"
 - `test/install/installer.test.ts` > "Review Focus 5: a hand-edited copy with curl | sh is blocked, by list and by update"
 - `test/cli/cli.test.ts` > "Minor 3: update exits 1 when an installed copy is itself blocked, 0 when only the catalog version is"
@@ -62,9 +62,9 @@ Test file paths are relative to the repo root. Rules, values and commands are do
 - `test/resolve/resolve.test.ts` > "allow/block in a depth-2 include under a policy include are ignored and reported"
 - `test/resolve/resolve.test.ts` > "policy:true in an included file has no effect"
 - `test/doctor.test.ts` > "policy:ignored is reported for allow/block entries in an include that is not a policy include"
-- `test/resolve/resolve.test.ts` > "Minor 4: a policy include that cannot be fetched or parsed is an error problem saying its blocks are not in force", "Minor 4: a policy include served from the stale cache is honoured, with no source-unavailable problem"
+- `test/resolve/resolve.test.ts` > "Minor 4: a policy include that cannot be fetched or parsed is an error problem saying its blocks are not in force", "Minor 4: a policy include served from the library's stale copy is honoured, with no source-unavailable problem"; `test/engine.test.ts` > "policy includes" > "a policy include's block is stored by the update and applied offline", "a policy include that fails to fetch keeps its stored entries in force", "a manifest from before policy includes were stored reports policy/source-unavailable"
 - `test/doctor.test.ts` > "Minor 4: a policy include that fails to load is a fail under policy:source:<name>"
-- `test/mcp/server.test.ts` > "P2-4: no MCP tool can change allow/block: six tools, and arbitrary calls leave the config byte-identical"
+- `test/mcp/server.test.ts` > "P2-4: no MCP tool can change allow/block: seven tools, and arbitrary calls leave the config byte-identical"
 - `test/mcp/server.test.ts` > "listTools returns exactly the six tool names"
 
 ## P2-5: labels everywhere
@@ -88,8 +88,8 @@ The false-positive budget is **0 blocks** across `test/fixtures/legit`, `evals/d
 
 ## P2-7: offline, and no repeat work
 
-- `test/engine.test.ts` > "P2-7: rescanning an unchanged catalog does no scan work; a new RULES_VERSION rescans every skill"
-- `test/engine.test.ts` > "P2-7: scanning never touches the network (rescan with every http call failing)"
+- `test/engine.test.ts` > "P2-7: reloading an unchanged library does no scan work; a new RULES_VERSION rescans every skill"
+- `test/engine.test.ts` > "P2-7: scanning never touches the network"
 - `test/scan/cache.test.ts` > "a miss scans and stores the result at <cache>/scan/<RULES_VERSION>/<hex>.json; a hit does not scan"
 - `test/scan/cache.test.ts` > "a different rules version misses the cache"
 
@@ -98,7 +98,7 @@ The false-positive budget is **0 blocks** across `test/fixtures/legit`, `evals/d
 - `test/cli/cli.test.ts` > "P2-8: block by id removes the skill from search and install exits 1; unblock restores it"
 - `test/cli/cli.test.ts` > "P2-8: block by hash, hash validation, and argument errors"
 - `test/cli/cli.test.ts` > "P2-8: unblock on a policy-include entry exits 1 naming the include; no flag lifts a block"
-- `test/engine.test.ts` > "adding a local block takes effect on the next catalog() without sync"
+- `test/engine.test.ts` > "adding a local block takes effect on the next catalog() without an update, and the library is not \"changed\""
 - `test/policy/evaluate.test.ts` > "deny by id beats a matching allow"
 - `test/policy/evaluate.test.ts` > "deny blocks even a clean skill; by content_hash under a different id"
 - `test/policy/evaluate.test.ts` > "block beats allow across sources, in either order"
@@ -122,6 +122,7 @@ The false-positive budget is **0 blocks** across `test/fixtures/legit`, `evals/d
 
 - `test/cli/cli.test.ts` > "P2-11: bare scan reports user, copilot, unmarked and plugin skills, never touches HOME; --gate and --json"
 - `test/cli/cli.test.ts` > "P2-11: with a real config the cache lives outside the scanned folders and the scanned trees are unchanged"
+- `test/cli/cli.test.ts` > "the scan cache is not used when it is inside a scanned folder (scan of the home folder)"
 - `test/cli/cli.test.ts` > "--gate warning exits 1 on any security finding, but not on a clean folder; explicit dirs may be a skill or a root"
 - `test/cli/cli.test.ts` > "Minor 1: scan with a missing or non-directory path is a usage error (exit 2) naming it"
 - `test/scan/folders.test.ts` > "P2-11: project .github/.agents/.opencode skills and ~/.agents/skills are targets, deduped by real path"

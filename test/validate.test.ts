@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Ctx } from '../src/context.js';
 import { validatePath } from '../src/validate.js';
@@ -86,5 +86,17 @@ describe('validatePath', () => {
     expect(q.map((p) => `${p.level}:${p.code}`)).toContain('warning:quality/description-short');
     const lenient = (await validatePath(await skillDir(e.dir, 'len', '---\nname: len\ndescription: does: things when you use it, for long enough text\n---\n'), e.ctx)).problems;
     expect(lenient).toContainEqual(expect.objectContaining({ level: 'warning', code: 'frontmatter/lenient' }));
+  });
+
+  it('validating a registries file with a reachable include creates nothing under the home or cache dirs', async () => {
+    const e = await env();
+    const home = join(e.dir, 'home');
+    await mkdir(home);
+    const reg = join(e.dir, 'ok.jsonc');
+    await writeFile(reg, JSON.stringify({ registries: { start: { type: 'github-registry', owner: 'o', repo: 'b', ref: 'main' } } }));
+    const r = (await validatePath(reg, { ...e.ctx, home })).problems;
+    expect(r.map((x) => x.code)).toContain('resolve/include-loop');
+    expect(await readdir(home)).toEqual([]);
+    expect((await readdir(e.dir)).sort()).toEqual(['home', 'ok.jsonc']);
   });
 });

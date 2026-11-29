@@ -11,6 +11,7 @@ import type { Ctx } from '../../src/context.js';
 import type { Http } from '../../src/net/http.js';
 import { fakeGithub, type FakeSpec } from '../helpers/fakeGithub.js';
 import { tmpDir } from '../helpers/tmp.js';
+import { pull } from '../helpers/library.js';
 
 const API = 'https://api.github.com';
 const SHA = 'a'.repeat(40);
@@ -20,18 +21,19 @@ const gh = (repo: string) => ({ type: 'github', owner: 'o', repo, skills_dir: 's
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => { while (closers.length) await closers.pop()!(); });
 
-async function setup(opts: { repos?: FakeSpec; registries?: Record<string, unknown>; roots?: string[] | 'none'; hangRoots?: boolean; engine?: Engine } = {}) {
+async function setup(opts: { repos?: FakeSpec; registries?: Record<string, unknown>; roots?: string[] | 'none'; hangRoots?: boolean; engine?: Engine; noPull?: boolean } = {}) {
   const dir = await tmpDir();
   const github = fakeGithub(opts.repos ?? {});
   const http: Http = { get: (url, h, o) => github.http.get(url, h, o) };
   const path = join(dir, 'config.jsonc');
   const project = join(dir, 'project');
   await mkdir(project);
-  if (opts.registries) await writeFile(path, JSON.stringify({ cache: { dir: join(dir, 'cache') }, registries: opts.registries }));
+  if (opts.registries) await writeFile(path, JSON.stringify({ library: { dir: join(dir, 'library') }, registries: opts.registries }));
   const ctx: Ctx = {
     env: { SKILLSEEKR_CONFIG: path }, home: join(dir, 'home'), cwd: join(dir, 'cwd'), http,
     exec: async () => ({ code: 1, stdout: '', stderr: '' }), now: () => 1_700_000_000_000, githubApi: API,
   };
+  if (opts.registries && !opts.noPull) await pull(ctx);
   const server = createMcpServer(opts.engine ?? createEngine(ctx), ctx, { rootsTimeoutMs: 100 });
   const withRoots = opts.roots !== 'none';
   const client = new Client({ name: 't', version: '0' }, { capabilities: withRoots ? { roots: {} } : {} });
@@ -66,11 +68,49 @@ const fixture = (): { repos: FakeSpec; registries: Record<string, unknown> } => 
 });
 
 describe('mcp server', () => {
-  it('listTools returns exactly the six tool names', async () => {
+  it('listTools includes update_skills with the exact description', async () => {
+    const s = await setup(fixture());
+    const { tools } = await s.client.listTools();
+    expect(tools.find((t) => t.name === 'update_skills')?.description).toBe(
+      'Update the skill library from the registries and refresh installed skills. Only call this when the user asks for an update or agrees when you offer one.');
+    expect(s.client.getInstructions()).toContain('Only call update_skills when the user asks for an update or agrees when you offer one.');
+  });
+
+  it('library-empty gates the catalog tools; update_skills fills it', async () => {
+    const f = { repos: { 'o/a': { refs: { main: SHA }, commits: { [SHA]: { 'skills/a/SKILL.md': skill('a') } } } } as FakeSpec, registries: { a: gh('a') } };
+    const s = await setup({ ...f, noPull: true });
+    for (const [name, args] of [['search_skills', { query: 'a' }], ['get_skill', { skill: 'a' }], ['read_skill_file', { skill: 'a', path: 'x' }],
+      ['install_skill', { skill: 'a' }], ['list_installed', {}]] as const) {
+      const r = await s.call(name, args);
+      expect(r.isError, name).toBe(true);
+      expect(r.data.error).toBe('library-empty');
+    }
+    const u = await s.call('update_skills');
+    expect(u.isError).toBe(false);
+    expect(u.data.changes).toContainEqual(expect.objectContaining({ id: 'a', change: 'added' }));
+    const r = await s.call('search_skills', { query: 'helps' });
+    expect(r.isError).toBe(false);
+    expect(r.data.results.map((x: any) => x.id)).toContain('a');
+  });
+
+  it('a running server sees a library updated by another process', async () => {
+    const f = { repos: { 'o/a': { refs: { main: SHA }, commits: { [SHA]: { 'skills/a/SKILL.md': skill('a') } } } } as FakeSpec, registries: { a: gh('a') } };
+    const s = await setup(f);
+    const before = await s.call('search_skills', { query: 'zeta' });
+    expect(before.data.results.map((x: any) => x.id)).not.toContain('zeta');
+    const SHA2 = 'b'.repeat(40);
+    const github = fakeGithub({ 'o/a': { refs: { main: SHA2 }, commits: { [SHA2]: { 'skills/a/SKILL.md': skill('a'), 'skills/zeta/SKILL.md': skill('zeta') } } } });
+    const { runUpdate } = await import('../../src/library/update.js');
+    await runUpdate({ ...s.ctx, http: github.http }, { force: false, installs: false, projectDir: s.project });
+    const r = await s.call('search_skills', { query: 'zeta' });
+    expect(r.data.results.map((x: any) => x.id)).toContain('zeta');
+  });
+
+  it('listTools returns exactly the seven tool names', async () => {
     const s = await setup(fixture());
     const { tools } = await s.client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['get_skill', 'install_skill', 'list_installed', 'list_registries', 'read_skill_file', 'search_skills']);
+      ['get_skill', 'install_skill', 'list_installed', 'list_registries', 'read_skill_file', 'search_skills', 'update_skills']);
     expect(s.client.getServerVersion()?.name).toBe('skillseekr');
     expect(s.client.getInstructions()).toMatch(/^Use skillseekr to find organization skills/);
   });
@@ -148,7 +188,9 @@ describe('mcp server', () => {
     await s.call('read_skill_file', { skill: 'alpha', path: 'ref/notes.md' });
     await expect(stat(join(s.project, '.claude'))).rejects.toThrow();
     await expect(stat(join(s.ctx.cwd, '.claude'))).rejects.toThrow();
-    await expect(readdir(s.ctx.home)).rejects.toThrow();
+    // The only thing written under home is the scan cache.
+    expect(await readdir(s.ctx.home)).toEqual(['.skillseekr']);
+    expect(await readdir(join(s.ctx.home, '.skillseekr'))).toEqual(['scan-cache']);
   });
 
   it('install_skill installs into the project dir from roots, and list_installed reports it', async () => {
@@ -162,6 +204,20 @@ describe('mcp server', () => {
       name: 'alpha', scope: 'project', dir: join(s.project, '.claude', 'skills', 'alpha'),
       id: 'alpha', registry: 'one', via: ['one'], status: 'current', security: 'clean',
     }]);
+  });
+
+  it('update_skills has no force input and leaves a locally modified install alone, with a hint', async () => {
+    const s = await setup(fixture());
+    const { tools } = await s.client.listTools();
+    expect(Object.keys(tools.find((t) => t.name === 'update_skills')!.inputSchema.properties ?? {})).toEqual(['skill']);
+    await s.call('install_skill', { skill: 'alpha' });
+    const file = join(s.project, '.claude', 'skills', 'alpha', 'SKILL.md');
+    await writeFile(file, 'LOCAL EDIT');
+    const r = await s.call('update_skills', { force: true });
+    expect(r.isError).toBe(false);
+    expect(r.data.installs).toContainEqual(expect.objectContaining({ name: 'alpha', result: 'skipped-modified' }));
+    expect(r.data.hint).toContain("'skillseekr update --force'");
+    expect(await readFile(file, 'utf8')).toBe('LOCAL EDIT');
   });
 
   it('install_skill falls back to ctx.cwd without roots, and InstallError is isError', async () => {
@@ -209,8 +265,8 @@ describe('mcp server', () => {
   it('config problems surface as problems, not crashes', async () => {
     const s = await setup({});
     const r = await s.call('search_skills', { query: 'anything' });
-    expect(r.isError).toBe(false);
-    expect(r.data.results).toEqual([]);
+    expect(r.isError).toBe(true);
+    expect(r.data.error).toBe('library-empty');
     expect(r.data.problems.map((p: { code: string }) => p.code)).toContain('config/missing');
   });
 
@@ -236,7 +292,7 @@ describe('mcp server', () => {
       'skills/warn/SKILL.md': skill('warn'), 'skills/warn/notes.md': 'run chmod 777 on the folder\n',
     } } } });
     const writeConfig = (dir: string, extra: Record<string, unknown> = {}) =>
-      writeFile(join(dir, 'config.jsonc'), JSON.stringify({ cache: { dir: join(dir, 'cache') }, registries: { one: gh('one') }, ...extra }));
+      writeFile(join(dir, 'config.jsonc'), JSON.stringify({ library: { dir: join(dir, 'library') }, registries: { one: gh('one') }, ...extra }));
 
     it('P2-1: blocked skill is missing from search; get, read and install return the blocked shape', async () => {
       const s = await setup({ repos: secRepos(), registries: { one: gh('one') } });
@@ -303,15 +359,15 @@ describe('mcp server', () => {
       expect((await s.call('read_skill_file', { skill: 'bad', path: 'run.sh' })).isError).toBe(false);
     });
 
-    it('P2-4: no MCP tool can change allow/block: six tools, and arbitrary calls leave the config byte-identical', async () => {
+    it('P2-4: no MCP tool can change allow/block: seven tools, and arbitrary calls leave the config byte-identical', async () => {
       const s = await setup({ repos: secRepos(), registries: { one: gh('one') } });
       await writeConfig(s.dir, { block: [{ id: 'fine', reason: 'r', added: '2026-11-14' }] });
       const before = await readFile(join(s.dir, 'config.jsonc'));
       const { tools } = await s.client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual(
-        ['get_skill', 'install_skill', 'list_installed', 'list_registries', 'read_skill_file', 'search_skills']);
+        ['get_skill', 'install_skill', 'list_installed', 'list_registries', 'read_skill_file', 'search_skills', 'update_skills']);
       const junk = { allow: { bad: {} }, block: [], trust: ['x'], force: true, unblock: true, content_hash: 'x', rules: ['*'] };
-      for (const name of ['search_skills', 'get_skill', 'read_skill_file', 'install_skill', 'list_installed', 'list_registries']) {
+      for (const name of ['search_skills', 'get_skill', 'read_skill_file', 'install_skill', 'list_installed', 'list_registries', 'update_skills']) {
         for (const args of [{}, junk, { skill: 'bad', path: 'run.sh', query: 'bad', scope: 'project', ...junk }, { skill: 'fine', path: '../x', query: 5 }, { skill: 'warn', query: 'warn', scope: 'nope' }]) {
           await s.client.callTool({ name, arguments: args }).catch(() => undefined);
         }
