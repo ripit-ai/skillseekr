@@ -1,7 +1,15 @@
 {
-  "name": "skillseekr",
+  "name": "@ripit-ai/skillseekr",
   "version": "0.1.0",
   "description": "Resolve skill registries for AI coding agents: CLI and stdio MCP server",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ripit-ai/skillseekr.git"
+  },
+  "homepage": "https://github.com/ripit-ai/skillseekr#readme",
+  "bugs": {
+    "url": "https://github.com/ripit-ai/skillseekr/issues"
+  },
   "type": "module",
   "bin": {
     "skillseekr": "dist/cli/main.js"
@@ -15,9 +23,12 @@
     "plugins",
     ".claude-plugin"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc",
-    "prepare": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "prepare": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "test": "vitest run",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },
