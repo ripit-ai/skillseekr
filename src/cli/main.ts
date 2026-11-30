@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
 import { defaultContext, type Ctx } from '../context.js';
 import { createEngine, type Engine } from '../engine.js';
+import { keyAction } from './pager.js';
 import { registerAllow } from './commands/allow.js';
 import { registerBlock } from './commands/block.js';
 import { registerInstall } from './commands/install.js';
@@ -81,8 +82,8 @@ async function promptLine(question: string): Promise<string> {
 }
 
 /**
- * One keypress in raw mode (no Enter needed). Enter, Return or space → next; anything else, including q, Esc and
- * Ctrl-C (which raw mode delivers as a byte, not SIGINT) → quit. Raw mode is always restored and the prompt cleared.
+ * Waits in raw mode (no Enter needed) for a key that `keyAction` maps to next or quit; ignored keys keep waiting.
+ * Ctrl-C arrives as a byte, not SIGINT, and quits. Raw mode is always restored and the prompt cleared.
  */
 async function rawKey(prompt: string): Promise<'next' | 'quit'> {
   const stdin = process.stdin;
@@ -90,9 +91,11 @@ async function rawKey(prompt: string): Promise<'next' | 'quit'> {
   stdin.setRawMode(true);
   stdin.resume();
   try {
-    const chunk = await new Promise<Buffer>((res) => stdin.once('data', res));
-    const k = chunk.toString('utf8');
-    return k === '\r' || k === '\n' || k === ' ' ? 'next' : 'quit';
+    for (;;) {
+      const chunk = await new Promise<Buffer>((res) => stdin.once('data', res));
+      const action = keyAction(chunk.toString('utf8'));
+      if (action !== 'ignore') return action;
+    }
   } finally {
     stdin.setRawMode(false);
     stdin.pause();
