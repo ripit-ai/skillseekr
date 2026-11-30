@@ -103,11 +103,25 @@ async function rawKey(prompt: string): Promise<'next' | 'quit'> {
   }
 }
 
-const stdoutTty = process.stdout.isTTY === true;
+/**
+ * What the terminal allows: width and colour need stdout to be a terminal; paging also needs stdin (to read the key)
+ * and stderr (where the prompt goes), so `2>/dev/null` or piped input never leaves search waiting on an unseen prompt.
+ */
+export function terminalCaps(t: { stdin: boolean; stdout: boolean; stderr: boolean; columns: number | undefined; noColor: string | undefined }):
+  { columns?: number; color?: boolean; paging: boolean } {
+  if (!t.stdout) return { paging: false };
+  return { ...(t.columns !== undefined && { columns: t.columns }), color: !t.noColor, paging: t.stdin && t.stderr };
+}
+
+const caps = terminalCaps({
+  stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true, stderr: process.stderr.isTTY === true,
+  columns: process.stdout.columns, noColor: process.env.NO_COLOR,
+});
 const stdIo: Io = {
   out: (s) => { process.stdout.write(s); }, err: (s) => { process.stderr.write(s); }, prompt: promptLine,
-  ...(stdoutTty && { columns: process.stdout.columns, color: !process.env.NO_COLOR }),
-  ...(stdoutTty && process.stdin.isTTY === true && { key: rawKey }),
+  ...(caps.columns !== undefined && { columns: caps.columns }),
+  ...(caps.color !== undefined && { color: caps.color }),
+  ...(caps.paging && { key: rawKey }),
 };
 
 export async function main(argv: string[], deps: { ctx?: Ctx; io?: Io } = {}): Promise<number> {
