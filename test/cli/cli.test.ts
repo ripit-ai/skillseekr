@@ -49,23 +49,48 @@ describe('cli', () => {
     const s = await setup({ registries: { one: gh('one') } });
     const r = await s.run('search', 'alpha');
     expect(r.code).toBe(0);
-    // P2-R20: quality findings are not security warnings, so no [warnings: N] label.
-    expect(r.out).toMatch(/^alpha\s+one\s+one\s+alpha helps with alpha tasks$/m);
+    // P2-R20: quality findings are not security warnings, so the status is clean.
+    expect(r.out).toContain(' 1  alpha  one  clean\n    alpha helps with alpha tasks\n    → skillseekr install alpha\n');
+    expect(r.out.endsWith('1 result\n')).toBe(true);
     const j = await s.run('--json', 'search', 'alpha');
     const hits = JSON.parse(j.out);
     expect(hits[0]).toMatchObject({ id: 'alpha', registry: 'one', via: ['one'], security: { status: 'clean', warnings: 0 }, quality: 3 });
+  });
+
+  it('search --limit cuts the list and says so; --no-pager is accepted', async () => {
+    const s = await setup({ registries: { one: gh('one') } });
+    const r = await s.run('search', 'helps', '--limit', '1');
+    expect(r.code).toBe(0);
+    expect(r.out.endsWith('showing 1 of 2; use --limit to see more\n')).toBe(true);
+    expect((await s.run('search', 'helps', '--no-pager')).code).toBe(0);
+  });
+
+  it('search pages more than 5 results when the io has a key reader', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 7; i++) files[`skills/s${i}/SKILL.md`] = skill(`s${i}`);
+    const s = await setup({ registries: { one: gh('one') }, repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: files } } } });
+    const out: string[] = []; const prompts: string[] = [];
+    const code = await main(['search', 'helps'], { ctx: s.ctx, io: {
+      out: (x) => { out.push(x); }, err: () => {}, columns: 80, color: false,
+      key: async (p) => { prompts.push(p); return 'quit'; },
+    } });
+    expect(code).toBe(0);
+    expect(prompts).toEqual(['-- 1-5 of 7 · Enter: next 2 · q: quit --']);
+    const text = out.join('');
+    for (let i = 1; i <= 5; i++) expect(text).toMatch(new RegExp(`^ ${i}  s`, 'm'));
+    expect(text).not.toMatch(/^ 6 {2}/m);
   });
 
   it('search rows show via and note what a hit overrode (AC-6, AC-7)', async () => {
     const s = await setup({ registries: { one: gh('one'), two: gh('two') } });
     const r = await s.run('search', 'alpha');
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^alpha\s+two\s+two\s+alpha helps with alpha tasks \[overrides one \(via one\)\]$/m);
+    expect(r.out).toContain('    overrides one (via one)\n');
     const inc = await setup({
       registries: { inc: { type: 'github-registry', owner: 'o', repo: 'reg', ref: 'main' } },
       repos: { ...repos(), 'o/reg': { refs: { main: SHA }, commits: { [SHA]: { 'registries.jsonc': JSON.stringify({ registries: { one: gh('one') } }) } } } },
     });
-    expect((await inc.run('search', 'alpha')).out).toMatch(/^alpha\s+one\s+inc → one\s+alpha helps/m);
+    expect((await inc.run('search', 'alpha')).out).toMatch(/^ 1  alpha\s+inc → one\s+clean$/m);
   });
 
   it('show accepts id or unique name; ambiguous name exits 1 listing candidate ids', async () => {
@@ -259,7 +284,7 @@ describe('cli', () => {
     const calls = s.github.calls.length;
     const r = await s.run('search', 'alpha');
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^alpha\s+one/m);
+    expect(r.out).toMatch(/^ 1  alpha\s+one/m);
     expect(s.github.calls).toHaveLength(calls);
     expect(r.err.trim().split('\n')).toEqual(["warning: catalog may be stale (offline or failing sources); run 'skillseekr doctor'"]);
     const j = await s.run('--json', 'search', 'alpha');
@@ -689,7 +714,7 @@ describe('cli security surface', () => {
     expect(a.out).toContain('download-and-run/curl-pipe-shell');
     expect(s.prompts).toEqual([]);
     expect(JSON.parse(await cfg(s)).allow.bad).toMatchObject({ rules: ['download-and-run/curl-pipe-shell'], reason: 'teaches it', added: '2023-11-14' });
-    expect((await s.run('search', 'bad')).out).toMatch(/^bad .*\[allowed by user: download-and-run\/curl-pipe-shell\]$/m);
+    expect((await s.run('search', 'bad')).out).toMatch(/^ 1  bad\s+one\s+allowed by user$/m);
     expect(JSON.parse((await s.run('--json', 'search', 'bad')).out)[0].security).toMatchObject({ allowedBy: 'user', allowedRules: ['download-and-run/curl-pipe-shell'] });
     // Installed copies carry the same label in list and outdated (table and JSON).
     expect((await s.run('install', 'bad')).code).toBe(0);
@@ -759,7 +784,7 @@ describe('cli security surface', () => {
     expect(sh.out).not.toContain('SKILL.md:\nbody');
     expect(JSON.parse((await s.run('--json', 'show', 'bad')).out).security.status).toBe('blocked');
     const w = await s.run('search', 'warny');
-    expect(w.out).toMatch(/\[warnings: \d+\]/);
+    expect(w.out).toMatch(/warned \(\d+\)$/m);
     expect((await s.run('show', 'warny')).out).toContain('status: warned');
     // P2-R20: quality findings are their own section and never make a skill warned.
     const a = (await s.run('show', 'alpha')).out;

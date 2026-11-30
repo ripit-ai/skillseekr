@@ -11,6 +11,10 @@ export interface Io {
   prompt?(question: string): Promise<string>;
   /** Waits for one keypress after printing `prompt` on stderr; undefined when stdin or stdout is not a terminal. */
   key?(prompt: string): Promise<'next' | 'quit'>;
+  /** Terminal width of stdout; undefined when stdout is not a terminal (no wrapping, no paging). */
+  columns?: number;
+  /** Whether to colour output (a terminal, and NO_COLOR unset). */
+  color?: boolean;
 }
 
 /** Everything a command needs. Task 13's commands register against the same shape. */

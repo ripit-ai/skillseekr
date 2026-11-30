@@ -80,7 +80,32 @@ async function promptLine(question: string): Promise<string> {
   }
 }
 
-const stdIo: Io = { out: (s) => { process.stdout.write(s); }, err: (s) => { process.stderr.write(s); }, prompt: promptLine };
+/**
+ * One keypress in raw mode (no Enter needed). Enter, Return or space → next; anything else, including q, Esc and
+ * Ctrl-C (which raw mode delivers as a byte, not SIGINT) → quit. Raw mode is always restored and the prompt cleared.
+ */
+async function rawKey(prompt: string): Promise<'next' | 'quit'> {
+  const stdin = process.stdin;
+  process.stderr.write(prompt);
+  stdin.setRawMode(true);
+  stdin.resume();
+  try {
+    const chunk = await new Promise<Buffer>((res) => stdin.once('data', res));
+    const k = chunk.toString('utf8');
+    return k === '\r' || k === '\n' || k === ' ' ? 'next' : 'quit';
+  } finally {
+    stdin.setRawMode(false);
+    stdin.pause();
+    process.stderr.write('\r\u001b[2K');
+  }
+}
+
+const stdoutTty = process.stdout.isTTY === true;
+const stdIo: Io = {
+  out: (s) => { process.stdout.write(s); }, err: (s) => { process.stderr.write(s); }, prompt: promptLine,
+  ...(stdoutTty && { columns: process.stdout.columns, color: !process.env.NO_COLOR }),
+  ...(stdoutTty && process.stdin.isTTY === true && { key: rawKey }),
+};
 
 export async function main(argv: string[], deps: { ctx?: Ctx; io?: Io } = {}): Promise<number> {
   const io = deps.io ?? stdIo;
