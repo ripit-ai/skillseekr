@@ -10,8 +10,15 @@ interface Repo { owner: string; repo: string; ref: string; auth: Auth }
 /** A failed request or download. */
 interface Failure { error: Problem }
 
-export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
-export const MAX_EXTRACT_BYTES = 500 * 1024 * 1024;
+const MB = 1024 * 1024;
+export const MAX_DOWNLOAD_BYTES = 100 * MB;
+export const MAX_EXTRACT_BYTES = 500 * MB;
+
+/** The tarball download cap and the extraction cap for a registry's max_download_mb (default 100). */
+export function downloadLimits(maxDownloadMb = MAX_DOWNLOAD_BYTES / MB): { download: number; extract: number } {
+  const download = maxDownloadMb * MB;
+  return { download, extract: Math.max(MAX_EXTRACT_BYTES, 5 * download) };
+}
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 const FULL_SHA_RE = /^[0-9a-f]{40}$/;
 const NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -90,18 +97,20 @@ function failureFor(o: Repo, res: HttpResponse, what: string): Failure {
 
 type Get = (url: string, accept: string, what: string) => Promise<HttpResponse | Failure>;
 
-function getter(o: Repo, headers: () => Promise<Record<string, string>>, ctx: Ctx): Get {
+function getter(o: Repo, headers: () => Promise<Record<string, string>>, ctx: Ctx, maxBytes: number): Get {
+  const tooLarge = (what: string) => fail('source/too-large',
+    `GitHub repo ${slug(o)}: response while ${what} is over ${maxBytes / MB} MB; set max_download_mb for this registry in your config to raise it`);
   return async (url, accept, what) => {
     let res: HttpResponse;
     try {
-      res = await ctx.http.get(url, { 'User-Agent': 'skillseekr', Accept: accept, ...await headers() }, { maxBytes: MAX_DOWNLOAD_BYTES });
+      res = await ctx.http.get(url, { 'User-Agent': 'skillseekr', Accept: accept, ...await headers() }, { maxBytes });
     } catch (e) {
-      if (e instanceof TooLargeError) return fail('source/too-large', `GitHub repo ${slug(o)}: response while ${what} is over 100 MB`);
+      if (e instanceof TooLargeError) return tooLarge(what);
       if (e instanceof NetworkError) return fail('source/unreachable', `GitHub repo ${slug(o)} is unreachable while ${what}: ${e.message}`);
       throw e;
     }
     if (res.status < 200 || res.status > 299) return failureFor(o, res, what);
-    if (res.body.length > MAX_DOWNLOAD_BYTES) return fail('source/too-large', `GitHub repo ${slug(o)}: response while ${what} is over 100 MB`);
+    if (res.body.length > maxBytes) return tooLarge(what);
     return res;
   };
 }
@@ -109,7 +118,7 @@ function getter(o: Repo, headers: () => Promise<Record<string, string>>, ctx: Ct
 const isFailure = (r: unknown): r is Failure => typeof r === 'object' && r !== null && 'error' in r;
 
 /** Request plumbing shared by the fetchers: base URL, lazy auth (R9), problems, and R10 error context. */
-function session(o: Repo, trusted: boolean, ctx: Ctx) {
+function session(o: Repo, trusted: boolean, ctx: Ctx, maxBytes = MAX_DOWNLOAD_BYTES) {
   const problems: Problem[] = [];
   const base = `${ctx.githubApi.replace(/\/+$/, '')}/repos/${o.owner}/${o.repo}`;
   // Lazy (R9): a request that is never made must not spawn gh or report auth problems.
@@ -120,7 +129,7 @@ function session(o: Repo, trusted: boolean, ctx: Ctx) {
   const err = (e: Problem): { error: Problem } => ({
     error: problems.length ? { ...e, message: `${e.message} (auth: ${problems.map((p) => p.message).join('; ')})` } : e,
   });
-  return { base, problems, get: getter(o, headers, ctx), err };
+  return { base, problems, get: getter(o, headers, ctx, maxBytes), err };
 }
 
 /** Resolve a ref to a full commit sha with one /commits/<ref> request. */
@@ -163,9 +172,9 @@ export function extractTarball(buf: Buffer, cwd: string, maxBytes = MAX_EXTRACT_
 }
 
 /** Extract a tarball into the existing dir; on failure remove it and return the Failure. */
-async function extractInto(o: Repo, body: Buffer, dir: string): Promise<Failure | undefined> {
+async function extractInto(o: Repo, body: Buffer, dir: string, maxBytes: number): Promise<Failure | undefined> {
   try {
-    await extractTarball(body, dir);
+    await extractTarball(body, dir, maxBytes);
   } catch (e) {
     await cleanup(dir);
     if (e instanceof ExtractTooLargeError) {
@@ -180,11 +189,12 @@ async function extractInto(o: Repo, body: Buffer, dir: string): Promise<Failure 
 
 /** Resolve the ref and download its tarball into a new dir. A sha equal to knownSha returns unchanged with no download. */
 export async function fetchGithubTree(
-  o: Repo, opts: { trusted: boolean; knownSha?: string }, intoDir: string, ctx: Ctx,
+  o: Repo, opts: { trusted: boolean; knownSha?: string; maxDownloadMb?: number }, intoDir: string, ctx: Ctx,
 ): Promise<{ sha: string; unchanged: boolean; problems: Problem[] } | { error: Problem }> {
   const bad = invalidRepo(o);
   if (bad) return { error: bad };
-  const { base, problems, get, err } = session(o, opts.trusted, ctx);
+  const limits = downloadLimits(opts.maxDownloadMb);
+  const { base, problems, get, err } = session(o, opts.trusted, ctx, limits.download);
   let sha = o.ref;
   if (!isShaRef(o.ref)) {
     const got = await resolveRef(o, base, get);
@@ -200,7 +210,7 @@ export async function fetchGithubTree(
   } catch (e) {
     return err(fail('source/write-failed', `cannot create ${intoDir} for GitHub repo ${slug(o)}: ${(e as Error).message}`).error);
   }
-  const failed = await extractInto(o, res.body, intoDir);
+  const failed = await extractInto(o, res.body, intoDir, limits.extract);
   return failed ? err(failed.error) : { sha, unchanged: false, problems };
 }
 

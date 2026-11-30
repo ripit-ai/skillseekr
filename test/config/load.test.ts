@@ -49,6 +49,27 @@ describe('parseRegistriesFile', () => {
     expect(e.cache_enabled).toBe(true);
   });
 
+  it('accepts max_download_mb on github entries from 1 to 2048', () => {
+    const one = (v?: unknown) => {
+      const extra = v === undefined ? '' : `,"max_download_mb":${JSON.stringify(v)}`;
+      const f = parseRegistriesFile(`{"registries":{"g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main"${extra}}}}`, opts);
+      expect(f.problems).toEqual([]);
+      return (f.registries[0][1] as GithubEntry).max_download_mb;
+    };
+    expect(one(200)).toBe(200);
+    expect(one(1)).toBe(1);
+    expect(one(2048)).toBe(2048);
+    expect(one()).toBeUndefined();
+  });
+
+  it('rejects max_download_mb that is not an integer from 1 to 2048', () => {
+    for (const v of [0, 2049, 1.5, '200', -1]) {
+      const f = parseRegistriesFile(`{"registries":{"g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","max_download_mb":${JSON.stringify(v)}}}}`, opts);
+      expect(f.registries).toEqual([]);
+      expect(f.problems.map((p) => [p.code, p.registry])).toEqual([['config/invalid-entry', 'g']]);
+    }
+  });
+
   it('defaults github-registry path to registries.jsonc and policy to false', () => {
     const f = parseRegistriesFile(`{"registries":{"x":{"type":"github-registry","owner":"o","repo":"r","ref":"main"}}}`, opts);
     const e = f.registries[0][1] as GithubRegistryEntry;

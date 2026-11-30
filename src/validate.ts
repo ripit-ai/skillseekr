@@ -71,6 +71,12 @@ async function validateRegistriesFile(file: string, ctx: Ctx): Promise<Problem[]
   const problems: Problem[] = [...parsed.problems];
   const kept: Array<[string, RegistryEntry]> = [];
   for (const [name, entry] of parsed.registries) {
+    if (entry.type === 'github' && entry.max_download_mb !== undefined) {
+      problems.push({
+        level: 'warning', code: 'config/untrusted-download-limit', registry: name, via: [name], file,
+        message: `registry "${name}" sets max_download_mb; when this file is included it is ignored and the default limit is used (only a user's local config can raise it)`,
+      });
+    }
     if (usesEnvAuth(entry)) {
       problems.push({
         level: 'warning', code: 'auth/untrusted-env-auth', registry: name, via: [name], file,
