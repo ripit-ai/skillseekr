@@ -13,6 +13,19 @@ export function clean(s: string): string {
   return s.replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
 }
 
+const SAFE_ARG = /^[A-Za-z0-9._@+\/-]+$/;
+
+/**
+ * The install line. The ID comes from a registry, so it is shell-quoted unless it is plainly safe, and an ID that
+ * printing would change (control characters, tabs, runs of spaces) gets no command at all: what is shown would not be
+ * what runs.
+ */
+function installLine(rawId: string): string {
+  if (clean(rawId) !== rawId) return 'install: this ID has control characters or unusual spaces and cannot be shown as a command';
+  const arg = SAFE_ARG.test(rawId) ? rawId : `'${rawId.replace(/'/g, "'\\''")}'`;
+  return `skillseekr install ${arg}`;
+}
+
 const sgr = (on: boolean, open: number, close: number) => (s: string) => (on ? `\u001b[${open}m${s}\u001b[${close}m` : s);
 
 function statusText(h: SearchHit): { text: string; code: number } {
@@ -62,7 +75,7 @@ export function renderBlocks(hits: SearchHit[], opts: ViewOpts): string[] {
     const registry = clean(h.registry);
     const via = h.via.map(clean);
     return {
-      id,
+      install: installLine(h.id),
       shownId: id.length > MAX_ID ? `${id.slice(0, MAX_ID - 1)}…` : id,
       where: via.length === 1 && via[0] === registry ? registry : via.join(' → '),
       status: statusText(h),
@@ -80,7 +93,7 @@ export function renderBlocks(hits: SearchHit[], opts: ViewOpts): string[] {
       ...descriptionLines(r.desc, opts.columns),
       ...r.overrides,
     ].map((l) => `${INDENT}${l}\n`).join('');
-    return `${head}\n${body}${INDENT}${dim(`→ skillseekr install ${r.id}`)}\n\n`;
+    return `${head}\n${body}${INDENT}${dim(`→ ${r.install}`)}\n\n`;
   });
 }
 
