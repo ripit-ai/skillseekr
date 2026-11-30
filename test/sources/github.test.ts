@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import {
-  extractTarball, ExtractTooLargeError, fetchGithubFile, fetchGithubTree, invalidRepo, isShaRef,
+  downloadLimits, extractTarball, ExtractTooLargeError, fetchGithubFile, fetchGithubTree, invalidRepo, isShaRef,
 } from '../../src/sources/github.js';
 import { fetchHttp, NetworkError, type Http, type HttpResponse } from '../../src/net/http.js';
 import { resetGhTokenCache } from '../../src/auth.js';
@@ -326,7 +326,30 @@ describe('fetchGithubTree', () => {
       const e = err(await tree(t, into));
       expect(e.code).toBe('source/too-large');
       expect(existsSync(into)).toBe(false);
+      if (body === big) expect(e.message).toContain('over 100 MB');
     }
+  });
+
+  it('downloadLimits: default 100 MB / 500 MB; extraction is 5x the download, never below 500 MB', () => {
+    const MB = 1024 * 1024;
+    expect(downloadLimits()).toEqual({ download: 100 * MB, extract: 500 * MB });
+    expect(downloadLimits(200)).toEqual({ download: 200 * MB, extract: 1000 * MB });
+    expect(downloadLimits(1)).toEqual({ download: 1 * MB, extract: 500 * MB });
+  });
+
+  it('maxDownloadMb sets the tarball cap and the message names it and the setting', async () => {
+    const body = Buffer.alloc(1024 * 1024 + 1);
+    const run = async (maxDownloadMb: number) => {
+      const t = await setup();
+      t.ctx.http = stub((url) => (url.includes('/tarball/') ? { status: 200, headers: {}, body } : undefined), t.ctx.http);
+      return fetchGithubTree(src(), { trusted: true, maxDownloadMb }, join(t.dir, 'out'), t.ctx);
+    };
+    const e = err(await run(1));
+    expect(e.code).toBe('source/too-large');
+    expect(e.message).toContain('over 1 MB');
+    expect(e.message).toContain('max_download_mb');
+    const r = await run(2);
+    expect('error' in r && r.error.code).not.toBe('source/too-large');
   });
 
   it('a corrupt tarball gives source/bad-archive and removes intoDir', async () => {

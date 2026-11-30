@@ -88,7 +88,7 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`; skills may be nested at any depth |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`; skills may be nested at any depth |
 | `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth` | A single skill |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
@@ -96,6 +96,15 @@ Any command also takes `--config <path>` for one run.
 `github` and `http` are the skills-mcp types, unchanged. (`cache_enabled` on an entry is still accepted for skills-mcp compatibility and ignored.) The two `*-registry` types are the includes. Includes nest up to 5 levels deep (the local config is level 0). Loops are skipped and reported.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
+
+A `github` registry is downloaded as one tarball of the whole repo at its ref, capped at 100 MB (500 MB unpacked). For a bigger repo, set `max_download_mb` (a whole number from 1 to 2048) on its entry; the unpacked cap becomes 5× that. Like `policy`, it only counts in your local config: an included file that sets it gets a `config/untrusted-download-limit` warning and the default cap. To raise the cap for a registry that comes from an included file, add the same repo to your local config with `max_download_mb`:
+
+```jsonc
+"awesome-copilot": {
+  "type": "github", "owner": "github", "repo": "awesome-copilot", "skills_dir": "skills", "ref": "main",
+  "max_download_mb": 200
+}
+```
 
 ### Auth
 

@@ -145,7 +145,11 @@ async function pullLocked(
     const dir = join(staging, `s${i}`);
     let out: { kind: 'staged' | 'kept'; sha?: string; etag?: string; stagedDir?: string; base: string };
     if (e.type === 'github') {
-      const r = await fetchGithubTree(e, { trusted: fetcher.trusted, ...(known?.sha ? { knownSha: known.sha } : {}) }, dir, ctx);
+      const r = await fetchGithubTree(e, {
+        trusted: fetcher.trusted,
+        ...(known?.sha ? { knownSha: known.sha } : {}),
+        ...(e.max_download_mb !== undefined ? { maxDownloadMb: e.max_download_mb } : {}),
+      }, dir, ctx);
       if ('error' in r) return { kind: 'failed', error: r.error.code === 'source/write-failed' ? { ...r.error, code: 'library/write-failed' } : r.error };
       g.warnings.push(...r.problems.map((p) => attach(p, fetcher)));
       out = r.unchanged ? { kind: 'kept', sha: r.sha, base: join(libDir, g.folder) } : { kind: 'staged', sha: r.sha, stagedDir: dir, base: dir };
