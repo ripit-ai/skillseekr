@@ -10,6 +10,8 @@ export type Auth =
 export interface GithubEntry {
   type: 'github'; owner: string; repo: string; skills_dir: string; ref: string;
   auth: Auth; cache_enabled: boolean; description?: string; instructions?: string;
+  /** Tarball download cap in MB (1 MB = 1024 * 1024 bytes); honoured only in the local config. */
+  max_download_mb?: number;
 }
 export interface HttpEntry {
   type: 'http'; url: string; skill_name: string;

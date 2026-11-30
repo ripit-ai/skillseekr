@@ -20,7 +20,8 @@ const common = { auth: authField, cache_enabled: z.boolean().default(true), desc
 const entrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('github'), owner: z.string().min(1), repo: z.string().min(1),
-    skills_dir: z.string(), ref: z.string().min(1), instructions: z.string().optional(), ...common,
+    skills_dir: z.string(), ref: z.string().min(1), instructions: z.string().optional(),
+    max_download_mb: z.number().int().min(1).max(2048).optional(), ...common,
   }),
   z.object({
     type: z.literal('http'), url: z.string().min(1), skill_name: z.string().min(1),
