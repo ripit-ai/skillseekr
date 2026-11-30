@@ -12,13 +12,13 @@ Requires Node 22.12 or later.
 
 ```sh
 npm i -g @ripit-ai/skillseekr
-# or, with Volta
-volta install @ripit-ai/skillseekr
-# or, with pnpm
+# or
 pnpm add -g @ripit-ai/skillseekr
 ```
 
-The command is `skillseekr`. To run the latest commit instead, install from GitHub with `npm i -g github:ripit-ai/skillseekr`; that runs the `prepare` script (`tsc`), so it builds `dist/` on your machine. (pnpm refuses a git-hosted package's build script unless that exact tarball is listed in `allowBuilds`, so use npm or Volta for that.)
+The command is `skillseekr`. The package ships prebuilt, so nothing is built or run at install time. With pnpm, if it reports that the global bin directory is not in your PATH, run `pnpm setup` once and open a new shell.
+
+To update, run the same command again.
 
 ## Set up your tools
 
@@ -396,7 +396,7 @@ A registries file is a JSONC file with a `registries` object in the format above
 
 ## Development
 
-This repo uses pnpm (the version is pinned in `package.json` `packageManager`; `corepack enable` or Volta will pick it up).
+This repo uses pnpm (the version is pinned in `package.json` `packageManager`; `corepack enable` picks it up).
 
 ```sh
 pnpm install
