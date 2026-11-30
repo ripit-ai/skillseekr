@@ -65,6 +65,15 @@ describe('cli', () => {
     expect((await s.run('search', 'helps', '--no-pager')).code).toBe(0);
   });
 
+  it('search --json keeps its default of 10 results; text output defaults to 50', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 12; i++) files[`skills/s${i}/SKILL.md`] = skill(`s${i}`);
+    const s = await setup({ registries: { one: gh('one') }, repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: files } } } });
+    expect(JSON.parse((await s.run('--json', 'search', 'helps')).out)).toHaveLength(10);
+    expect(JSON.parse((await s.run('--json', 'search', 'helps', '--limit', '12')).out)).toHaveLength(12);
+    expect((await s.run('search', 'helps')).out.endsWith('12 results\n')).toBe(true);
+  });
+
   it('search pages more than 5 results when the io has a key reader', async () => {
     const files: Record<string, string> = {};
     for (let i = 1; i <= 7; i++) files[`skills/s${i}/SKILL.md`] = skill(`s${i}`);

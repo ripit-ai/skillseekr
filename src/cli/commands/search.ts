@@ -5,10 +5,11 @@ import { CliError, isJson, loadCatalog, printJson, type Cli } from '../output.js
 
 export function registerSearch(program: Command, cli: Cli): void {
   program.command('search <query...>').description('search the resolved catalog')
-    .option('--limit <n>', 'maximum results', '50')
+    .option('--limit <n>', 'maximum results (default 50; 10 with --json)')
     .option('--no-pager', 'print every result at once')
-    .action(async (words: string[], opts: { limit: string; pager: boolean }, cmd: Command) => {
-      const limit = Number(opts.limit);
+    .action(async (words: string[], opts: { limit?: string; pager: boolean }, cmd: Command) => {
+      // --json keeps its old default of 10, so scripts get what they always got.
+      const limit = Number(opts.limit ?? (isJson(cmd) ? 10 : 50));
       if (!Number.isInteger(limit) || limit < 1) throw new CliError(`--limit must be a positive integer`);
       const catalog = await loadCatalog(cli);
       const { hits, total } = catalog.searchWithTotal(words.join(' '), limit);
