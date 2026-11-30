@@ -171,6 +171,26 @@ describe('pullLibrary', () => {
     expect(await readFile(join(s.lib, 'github/o/r@main/skills/a/SKILL.md'), 'utf8')).toBe(skill('a'));
   });
 
+  it('the local limit applies even when an included entry for the same repo wins the name', async () => {
+    const blob = randomBytes(2 * 1024 * 1024).toString('base64');
+    const s = await setup({ repos: {
+      'o/r': repoWith({ 'skills/a/SKILL.md': skill('a'), 'skills/a/blob.txt': blob }),
+      'o/inc': repoWith({ 'registries.jsonc': JSON.stringify({ registries: { r: gh('r') } }) }),
+    } });
+    // The local r comes first, so the included r overrides it by name; the limit still comes from the local config.
+    await s.write({ r: gh('r', { max_download_mb: 1 }), team: { type: 'github-registry', owner: 'o', repo: 'inc', ref: 'main' } });
+    const r = await pull(s.ctx);
+    expect(r.problems.filter((p) => p.level === 'error').map((p) => [p.registry, p.code])).toEqual([['r', 'source/too-large']]);
+  });
+
+  it('two local entries for one repo: the larger max_download_mb is used', async () => {
+    const blob = randomBytes(2 * 1024 * 1024).toString('base64');
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': skill('a'), 'skills/a/blob.txt': blob }) } });
+    await s.write({ r1: gh('r', { max_download_mb: 1 }), r2: gh('r', { max_download_mb: 3 }) });
+    const r = await pull(s.ctx);
+    expect(r.problems.filter((p) => p.level === 'error')).toEqual([]);
+  });
+
   it('a source that never succeeded has a record with no folder and no skills', async () => {
     const s = await setup();
     await s.write({ gone: gh('gone') });

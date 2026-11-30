@@ -97,7 +97,7 @@ Any command also takes `--config <path>` for one run.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
 
-A `github` registry is downloaded as one tarball of the whole repo at its ref, capped at 100 MB (500 MB unpacked). For a bigger repo, set `max_download_mb` (a whole number from 1 to 2048) on its entry; the unpacked cap becomes 5× that. Like `policy`, it only counts in your local config: an included file that sets it gets a `config/untrusted-download-limit` warning and the default cap. To raise the cap for a registry that comes from an included file, add the same repo to your local config with `max_download_mb`:
+A `github` registry is downloaded as one tarball of the whole repo at its ref, capped at 100 MB (500 MB unpacked). For a bigger repo, set `max_download_mb` (a whole number from 1 to 2048) on its entry; the unpacked cap becomes 5× that. Like `policy`, it only counts in your local config: an included file that sets it gets a `config/untrusted-download-limit` warning and the default cap. To raise the cap for a registry that comes from an included file, add the same repo (same `owner`, `repo` and `ref`) to your local config with `max_download_mb`, under any name and anywhere in the file; if several local entries name the repo, the largest value is used:
 
 ```jsonc
 "awesome-copilot": {
