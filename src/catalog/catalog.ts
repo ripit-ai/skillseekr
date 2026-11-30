@@ -163,6 +163,11 @@ export class Catalog {
   }
 
   search(query: string, limit = 10): SearchHit[] {
+    return this.searchWithTotal(query, limit).hits;
+  }
+
+  /** The best `limit` hits, and `total`: how many skills matched at all (before the limit). */
+  searchWithTotal(query: string, limit: number): { hits: SearchHit[]; total: number } {
     this.index ??= new Bm25Index(this.searchable);
     const scores = this.index.scores(query);
     const hits: SearchHit[] = [];
@@ -182,6 +187,6 @@ export class Catalog {
       }
     });
     hits.sort((a, b) => b.score - a.score || byCodeUnit(a.id, b.id));
-    return hits.slice(0, Math.max(0, limit));
+    return { hits: hits.slice(0, Math.max(0, limit)), total: hits.length };
   }
 }

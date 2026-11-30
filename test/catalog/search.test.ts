@@ -17,6 +17,13 @@ describe('tokenize', () => {
 });
 
 describe('Catalog.search', () => {
+  it('searchWithTotal returns the limited hits and the full match count', () => {
+    const c = new Catalog([{ registry: reg('r'), skills: [sk('a', 'deploy a'), sk('b', 'deploy b'), sk('c', 'deploy c'), sk('d', 'other')] }], [], [], false);
+    const r = c.searchWithTotal('deploy', 2);
+    expect(r.hits).toHaveLength(2);
+    expect(r.total).toBe(3);
+    expect(c.search('deploy', 2)).toEqual(r.hits);
+  });
   it('"tdd testing" ranks the tdd skill first', async () => {
     const skills = await discoverSkills(join(FX, 'nested'), 'skills');
     const c = new Catalog([{ registry: reg('r', ['top', 'r']), skills }], [], [], false);
