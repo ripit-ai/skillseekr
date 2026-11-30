@@ -9,6 +9,8 @@ export interface Io {
   out(s: string): void; err(s: string): void;
   /** Asks one question and resolves with the answer line (setup's confirmation). Defaults to reading stdin. */
   prompt?(question: string): Promise<string>;
+  /** Waits for one keypress after printing `prompt` on stderr; undefined when stdin or stdout is not a terminal. */
+  key?(prompt: string): Promise<'next' | 'quit'>;
 }
 
 /** Everything a command needs. Task 13's commands register against the same shape. */
