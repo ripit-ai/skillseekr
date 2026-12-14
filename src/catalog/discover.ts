@@ -16,7 +16,11 @@ export interface DiscoveredSkill {
 
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Finds skills under treeRoot/skillsDir. Never follows symlinks; never throws for bad input. */
+/**
+ * Finds skills under treeRoot/skillsDir: every folder below it that directly holds SKILL.md, at any depth,
+ * including folders inside another skill (the outer skill's files still include them).
+ * Never follows symlinks; never throws for bad input.
+ */
 export async function discoverSkills(treeRoot: string, skillsDir: string): Promise<DiscoveredSkill[]> {
   const norm = skillsDir.replace(/\\/g, '/');
   // Leading/trailing slashes are stripped (the path stays under treeRoot); drive-letter paths are refused.
@@ -50,7 +54,7 @@ export async function discoverSkills(treeRoot: string, skillsDir: string): Promi
       } catch {
         // unreadable SKILL.md or file vanished mid-walk: skip this skill
       }
-      return; // prune: shallowest wins
+      // keep walking: a skill folder may hold more skills, each indexed by its own path
     }
     for (const e of entries) {
       if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name);

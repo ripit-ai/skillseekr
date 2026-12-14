@@ -41,8 +41,20 @@ describe('discoverSkills', () => {
     expect(await ids(root, 'skills/my-skill/SKILL.md')).toEqual([]);
     expect(await ids(join(FX, 'does-not-exist'), 'skills')).toEqual([]);
   });
-  it('nested SKILL.md inside a skill is pruned (shallowest wins)', async () => {
-    expect(await ids(join(FX, 'bundled'), 'skills')).toEqual(['outer']);
+  it('a skill nested inside a skill is indexed too', async () => {
+    expect(await ids(join(FX, 'bundled'), 'skills')).toEqual(['outer', 'outer/references/example']);
+  });
+  it('the parent still lists and hashes the nested files', async () => {
+    const [outer] = await discoverSkills(join(FX, 'bundled'), 'skills');
+    expect(outer!.id).toBe('outer');
+    expect(outer!.files).toContain('references/example/SKILL.md');
+  });
+  it('three levels of nesting', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/a/SKILL.md', skillMd('a'));
+    await put(root, 'skills/a/b/SKILL.md', skillMd('b'));
+    await put(root, 'skills/a/b/c/SKILL.md', skillMd('c'));
+    expect(await ids(root, 'skills')).toEqual(['a', 'a/b', 'a/b/c']);
   });
   it('SKILL.md at skills_dir itself is not a skill', async () => {
     expect(await ids(join(FX, 'rootskill'), 'skills')).toEqual(['real']);
