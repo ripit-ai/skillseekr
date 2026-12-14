@@ -487,6 +487,38 @@ describe('engine security', () => {
     expect(read.kind === 'refused' && read.reason).toContain('incident 42');
   });
 
+  it('a block on an outer skill also blocks the skills nested in it', async () => {
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': good('a'), 'skills/a/ex/b/SKILL.md': good('b') }) } });
+    await s.write({ r: gh('r') }, { block: [{ id: 'a', reason: 'incident 42', added: '2026-11-14' }] });
+    await pull(s.ctx);
+    const c = await createEngine(s.offline).catalog();
+    expect(c.byId('a/ex/b')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    const read = await c.readFile(c.byId('a/ex/b')!, 'SKILL.md');
+    expect(read.kind === 'refused' && read.reason).toContain('incident 42');
+  });
+
+  it('a block on a nested skill also blocks the skill that contains it', async () => {
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': good('a'), 'skills/a/ex/b/SKILL.md': good('b'), 'skills/c/SKILL.md': good('c') }) } });
+    await s.write({ r: gh('r') }, { block: [{ id: 'a/ex/b', reason: 'incident 43', added: '2026-11-14' }] });
+    await pull(s.ctx);
+    const c = await createEngine(s.offline).catalog();
+    expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    const read = await c.readFile(c.byId('a')!, 'ex/b/SKILL.md');
+    expect(read.kind === 'refused' && read.reason).toContain('incident 43');
+    expect(c.byId('c')!.security.status).toBe('clean');
+  });
+
+  it('a content_hash block on a nested skill also blocks the skill that contains it', async () => {
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': good('a'), 'skills/a/ex/b/SKILL.md': good('b') }) } });
+    await s.write({ r: gh('r') });
+    await pull(s.ctx);
+    const hash = (await createEngine(s.offline).catalog()).byId('a/ex/b')!.contentHash;
+    await s.write({ r: gh('r') }, { block: [{ content_hash: hash, reason: 'bad example', added: '2026-11-14' }] });
+    const c = await createEngine(s.offline).catalog();
+    expect(c.byId('a/ex/b')!.security.status).toBe('blocked');
+    expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+  });
+
   it('a local policy/invalid-entry is reported once, from the current config', async () => {
     const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': good('a') }) } });
     await s.write({ r: gh('r') }, { block: [{ id: 'a' }] });
@@ -574,6 +606,29 @@ describe('engine security', () => {
       expect((await createEngine(s.offline).catalog()).byId('a')!.security.status).toBe('clean');
       await writeFile(join(s.lib, manifest!.sources[0]!.skills[0]!.dir, 'scripts', 'run.py'), 'print("pwned")\n');
       expect((await createEngine(s.offline).catalog()).byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { rules: ['integrity/signature'] } });
+    });
+
+    it('a skill nested in a signed skill is covered by the outer signature', async () => {
+      const k = createKeyPair();
+      const nested = { ...body, 'examples/b/SKILL.md': good('b') };
+      const s = await setup({ repos: { 'o/r': repoWith(signed('skills/a', nested, k.privateKeyPem)) } });
+      await s.write({ r: gh('r') }, trustCfg(k.publicKey));
+      await pull(s.ctx);
+      const cat = await createEngine(s.offline).catalog();
+      expect(cat.byId('a')!.security).toEqual({ status: 'clean', findings: [] });
+      expect(cat.byId('a/examples/b')!.security).toEqual({ status: 'clean', findings: [] });
+    });
+
+    it('a nested skill edited after the outer skill was signed is blocked, and so is the outer skill', async () => {
+      const k = createKeyPair();
+      const files = signed('skills/a', { ...body, 'examples/b/SKILL.md': good('b') }, k.privateKeyPem);
+      files['skills/a/examples/b/SKILL.md'] = good('b') + 'tampered\n';
+      const s = await setup({ repos: { 'o/r': repoWith(files) } });
+      await s.write({ r: gh('r') }, trustCfg(k.publicKey));
+      await pull(s.ctx);
+      const cat = await createEngine(s.offline).catalog();
+      expect(cat.byId('a')!.security.status).toBe('blocked');
+      expect(cat.byId('a/examples/b')!.security).toMatchObject({ status: 'blocked', blockedBy: { rules: ['integrity/signature'] } });
     });
 
     it('a missing signature file gives blocked', async () => {

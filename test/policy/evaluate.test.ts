@@ -22,6 +22,14 @@ describe('evaluate', () => {
     expect(evaluate(skill, w, pol())).toEqual({ status: 'warned', findings: w });
   });
 
+  it('an id block covers skills nested under that id, and the skills that contain it', () => {
+    const p = pol({ source: local, block: [{ id: 'o/skill', reason: 'r', added: '2026-11-14' }] });
+    expect(evaluate({ id: 'o/skill/ex/b', contentHash: H2 }, [], p)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    expect(evaluate({ id: 'o', contentHash: H2 }, [], p)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    expect(evaluate({ id: 'o/skill-two', contentHash: H2 }, [], p).status).toBe('clean');
+    expect(evaluate({ id: 'o/ski', contentHash: H2 }, [], p).status).toBe('clean');
+  });
+
   it('CLEAN is frozen', () => {
     expect(CLEAN).toEqual({ status: 'clean', findings: [] });
     expect(Object.isFrozen(CLEAN)).toBe(true);

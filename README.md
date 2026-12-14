@@ -336,6 +336,7 @@ All three live in your local config, next to `registries`:
 | `allow` | the same two places | every other included file (`policy/ignored-allow`) |
 | `trust` | your local config only | every included file, policy or not (`policy/ignored-trust`) |
 
+- **A block follows nesting.** A skill's folder ships the skills nested in it, so a block entry (by ID or by content hash) on a skill also blocks the skills nested inside it and the skills that contain it. Blocking `a/examples/b` blocks `a` too.
 - **`block` beats everything.** No `allow`, flag or `--force` lifts it; remove the entry where it was added. A change to `allow`, `block` or `trust` in your local config takes effect on the next catalog load, without an update (and does not make `doctor` report the config as changed). A change in a policy include takes effect at the next `skillseekr update`, which stores the include's entries in the library. `skillseekr block <id> --reason …` needs no confirmation.
 - **`allow` is tied to content.** It applies only when `content_hash` equals the skill's current hash and `rules` covers every critical rule found. After any update the skill is scanned fresh, and blocked again if it still trips a critical rule. `skillseekr allow <id>` shows every finding, then asks you to type the skill ID (`--yes` for scripts). Allowed skills are labelled `allowed by user` (or the include's name). `doctor` lists every local `allow` with its date.
 - **No MCP tool creates, changes or removes `allow`, `block` or `trust`.** A prompt-injected agent cannot unblock a skill. (An agent with file-write access could edit the config by hand, which is why `doctor` lists the entries.)
@@ -351,6 +352,8 @@ skillseekr setup --trust ripit-ai=ed25519:…  # on each machine that should che
 ```
 
 The signature is ed25519 over the sorted list of each file's path and SHA-256, stored as `.skillseekr-signature.json` in the skill folder (it and `.skillseekr.json` are not part of the list). For a skill from a `github` registry whose `owner` (case-insensitive) has a trusted key, a missing or invalid signature, a signature by another key, or a changed byte is the critical finding `integrity/signature`. Only a content-tied `allow` overrides it. Owners without a trusted key are not checked. To rotate, list several keys for the owner and remove the old one later.
+
+A skill nested inside a signed skill needs no signature of its own: the outer signature covers its files. If a nested skill has its own signature file, it is checked against that file instead. Sign such nested skills before the outer skill, because signing a nested skill adds a file inside the outer one and changes what the outer signature must cover.
 
 ### Commands
 

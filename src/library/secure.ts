@@ -3,7 +3,7 @@ import type { Ctx } from '../context.js';
 import type { CatalogSkill } from '../catalog/catalog.js';
 import type { DiscoveredSkill } from '../catalog/discover.js';
 import { scanCacheDir } from '../paths.js';
-import { evaluate } from '../policy/evaluate.js';
+import { evaluate, sameOrNested } from '../policy/evaluate.js';
 import type { Policy } from '../policy/types.js';
 import { cachedScan } from '../scan/cache.js';
 import { qualityFindings, readSkillMd } from '../scan/quality.js';
@@ -60,23 +60,41 @@ export async function secureSkills(
     ? policy.trust.filter((t) => t.owner.toLowerCase() === entry.owner.toLowerCase()).flatMap((t) => t.public_keys)
     : [];
   const out: CatalogSkill[] = [];
-  for (const s of skills) {
+  const verified = new Set<string>(); // ids whose signature checked out
+  // Ancestors sort before the skills nested in them, so an outer skill's signature is known before its nested ones.
+  for (const s of [...skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const findings: Finding[] = [];
     let quality: Finding[] = [];
     try {
       findings.push(...(await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files))).findings);
       quality = await qualityFindings(s, await readSkillMd(s.dir));
-      if (keys.length > 0) {
+      // A nested skill with no signature of its own is covered by an outer skill whose signature checked out:
+      // that signature covers every file under the outer folder, the nested ones included.
+      const covered = !s.files.includes(SIGNATURE_FILE) && [...verified].some((v) => s.id.startsWith(`${v}/`));
+      if (keys.length > 0 && !covered) {
         const v = await verifySkillDir(s.dir, s.files, keys);
         if (!v.ok) findings.push(signatureFinding(v));
-      }
+        else verified.add(s.id);
+      } else if (covered) verified.add(s.id);
     } catch (e) {
       // Fail closed for this skill only; its siblings and the registry still load. Not cached, so it is retried.
       findings.push({ rule: UNSCANNABLE_RULE, severity: 'critical', file: 'SKILL.md', line: 1, message: `scan failed: ${msg(e)}` });
     }
     out.push({ ...s, security: evaluate(s, findings, policy), quality });
   }
-  return out;
+  // A skill's folder ships the skills nested in it: a block entry on one (an id block already does this in evaluate;
+  // a content_hash block needs it here) blocks the skills nested in it and the skills that contain it.
+  for (const b of out) {
+    const by = b.security!.blockedBy;
+    if (b.security!.status !== 'blocked' || by?.kind !== 'deny') continue;
+    for (const o of out) {
+      if (o === b || o.security!.status === 'blocked' || !sameOrNested(b.id, o.id)) continue;
+      const note = o.id.startsWith(`${b.id}/`) ? `inside blocked skill ${b.id}` : `contains blocked skill ${b.id}`;
+      o.security = { status: 'blocked', findings: o.security!.findings, blockedBy: by, note };
+    }
+  }
+  const order = new Map(skills.map((s, i) => [s.id, i]));
+  return out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 }
 
 /**

@@ -12,11 +12,17 @@ export interface Security {
 
 export const CLEAN: Security = Object.freeze({ status: 'clean', findings: Object.freeze([]) as unknown as Finding[] });
 
-/** Pure: turns findings and the block/allow policy into a skill's Security verdict. */
+/** True when a and b are the same id, or one is a skill folder nested inside the other (`a` and `a/ex/b`). */
+export const sameOrNested = (a: string, b: string): boolean => a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`);
+
+/**
+ * Pure: turns findings and the block/allow policy into a skill's Security verdict. An id block also covers the skills
+ * nested inside that id and the skills that contain it, since a skill's folder ships every skill nested in it.
+ */
 export function evaluate(skill: { id: string; contentHash: string }, findings: Finding[], policy: Policy): Security {
   for (const s of policy.sources) {
     for (const entry of s.block) {
-      if (('id' in entry && entry.id === skill.id) || ('content_hash' in entry && entry.content_hash === skill.contentHash)) {
+      if (('id' in entry && sameOrNested(entry.id, skill.id)) || ('content_hash' in entry && entry.content_hash === skill.contentHash)) {
         return { status: 'blocked', findings, blockedBy: { kind: 'deny', entry, source: s.source } };
       }
     }
