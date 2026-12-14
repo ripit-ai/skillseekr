@@ -67,7 +67,7 @@ export async function secureSkills(
     let quality: Finding[] = [];
     try {
       findings.push(...(await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files))).findings);
-      quality = await qualityFindings(s, await readSkillMd(s.dir));
+      quality = await qualityFindings(s, await readSkillMd(s.dir), { http: entry.type === 'http' });
       // A nested skill with no signature of its own is covered by an outer skill whose signature checked out:
       // that signature covers every file under the outer folder, the nested ones included.
       const covered = !s.files.includes(SIGNATURE_FILE) && [...verified].some((v) => s.id.startsWith(`${v}/`));

@@ -165,7 +165,7 @@ async function referenceChains(dir: string, skillMd: string, files: Set<string>)
   return out;
 }
 
-export async function qualityFindings(skill: { description: string; dir: string; files: string[] }, skillMd: string, _opts?: { http?: boolean }): Promise<Finding[]> {
+export async function qualityFindings(skill: { description: string; dir: string; files: string[] }, skillMd: string, opts?: { http?: boolean }): Promise<Finding[]> {
   const out: Finding[] = [];
   const description = (skill.description ?? '').trim();
   if (description === '') {
@@ -177,7 +177,11 @@ export async function qualityFindings(skill: { description: string; dir: string;
       out.push(warn('quality/description-hijack', 1, 'description is generic or claims every task, so the skill could crowd out others in search'));
     }
   }
-  out.push(...brokenReferences(skillMd, skill.files));
+  const broken = brokenReferences(skillMd, skill.files);
+  if (opts?.http && broken.length > 0) {
+    // An http registry fetches only SKILL.md, so every local file it names is missing, now and after any fix upstream.
+    out.push(warn('quality/http-missing-files', broken[0]!.line, `SKILL.md refers to local files (${broken.length}), but an http registry can only carry SKILL.md; publish the skill from a github registry to include them`));
+  } else out.push(...broken);
   const fm = parseFrontmatter(skillMd);
   const known = new Set(skill.files);
   if (fm.ok) out.push(...specFindings(fm.data, known, skillMd, fm.body));

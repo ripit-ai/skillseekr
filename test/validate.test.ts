@@ -88,6 +88,18 @@ describe('validatePath', () => {
     expect(lenient).toContainEqual(expect.objectContaining({ level: 'warning', code: 'frontmatter/lenient' }));
   });
 
+  it('validate on a skill dir also validates skills nested in it, naming the nested folder; spec rules are warnings', async () => {
+    const e = await env();
+    const outer = await skillDir(e.dir, 'outer', '---\nname: outer\ndescription: Outer skill. Use when testing nested validation of skills.\n---\nbody\n');
+    await mkdir(join(outer, 'examples/Inner'), { recursive: true });
+    await writeFile(join(outer, 'examples/Inner/SKILL.md'), '---\nname: Inner\ndescription: Inner skill. Use when testing nested validation of skills.\n---\n');
+    const r = (await validatePath(outer, e.ctx)).problems;
+    const nf = r.find((p) => p.code === 'quality/name-format');
+    expect(nf).toMatchObject({ level: 'warning' });
+    expect(nf!.message).toContain('examples/Inner');
+    expect(r.filter((p) => p.level === 'error')).toEqual([]);
+  });
+
   it('validating a registries file with a reachable include creates nothing under the home or cache dirs', async () => {
     const e = await env();
     const home = join(e.dir, 'home');

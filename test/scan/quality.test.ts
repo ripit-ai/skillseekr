@@ -213,4 +213,13 @@ describe('Agent Skills spec rules (warnings)', () => {
     const flat = await spec({ body: 'See [guide](references/guide.md).\n', files: { 'references/guide.md': '# Guide\n\nNo links, [web](https://x.y).\n' } });
     expect(rules(flat)).not.toContain('quality/reference-chain');
   });
+
+  it('http-missing-files: an http skill that refers to local files gets one warning, and no broken-reference', async () => {
+    const f = await spec({ http: true, body: 'Run `scripts/fill.py`.\nSee [ref](references/a.md).\n' });
+    expect(rules(f).filter((r) => r === 'quality/http-missing-files')).toHaveLength(1);
+    expect(rules(f)).not.toContain('quality/broken-reference');
+    expect(f.find((x) => x.rule === 'quality/http-missing-files')!.line).toBe(5);
+    expect(rules(await spec({ http: true }))).not.toContain('quality/http-missing-files');
+    expect(rules(await spec({ body: 'See [ref](references/a.md).\n' }))).toContain('quality/broken-reference');
+  });
 });
