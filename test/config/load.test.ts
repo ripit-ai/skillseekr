@@ -56,6 +56,31 @@ describe('parseRegistriesFile', () => {
     expect(e.policy).toBe(false);
   });
 
+  it('allow_scripts: top level and on github/http entries in the local config', () => {
+    const f = parseRegistriesFile(`{"allow_scripts":["x"],"registries":{
+      "g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","allow_scripts":true},
+      "h":{"type":"http","url":"https://x/SKILL.md","skill_name":"h","allow_scripts":["h"]}}}`, opts);
+    expect(f.problems).toEqual([]);
+    expect(f.allowScripts).toEqual(['x']);
+    expect((f.registries[0]![1] as GithubEntry).allow_scripts).toBe(true);
+    expect((f.registries[1]![1] as HttpEntry).allow_scripts).toEqual(['h']);
+  });
+
+  it('allow_scripts of the wrong type is an invalid entry (top level: the value is ignored)', () => {
+    const e = parseRegistriesFile(`{"registries":{"g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","allow_scripts":"yes"}}}`, opts);
+    expect(e.problems).toContainEqual(expect.objectContaining({ level: 'error', code: 'config/invalid-entry', registry: 'g' }));
+    const t = parseRegistriesFile(`{"allow_scripts":1,"registries":{}}`, opts);
+    expect(t.problems).toContainEqual(expect.objectContaining({ level: 'error', code: 'config/invalid-entry' }));
+    expect(t.allowScripts).toBeUndefined();
+  });
+
+  it('allow_scripts in an included file is ignored with a warning, top level and on entries', () => {
+    const f = parseRegistriesFile(`{"allow_scripts":true,"registries":{"g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","allow_scripts":true}}}`, { file: 'inc', isLocalConfig: false });
+    expect(f.allowScripts).toBeUndefined();
+    expect((f.registries[0]![1] as GithubEntry).allow_scripts).toBeUndefined();
+    expect(f.problems.filter((p) => p.code === 'config/untrusted-allow-scripts').map((p) => [p.level, p.registry])).toEqual([['warning', undefined], ['warning', 'g']]);
+  });
+
   it('honours policy:true in the local config', () => {
     const f = parseRegistriesFile(`{"registries":{"x":{"type":"github-registry","owner":"o","repo":"r","ref":"main","policy":true}}}`, opts);
     expect((f.registries[0][1] as GithubRegistryEntry).policy).toBe(true);
