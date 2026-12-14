@@ -21,7 +21,7 @@
 ## Review Focus
 
 1. A nested skill whose name equals another skill's (e.g. `outer/x/outer`): `lookup('outer')` is ambiguous and lists both IDs, never picks one. Test in Task 1.
-2. A nested `SKILL.md` that cannot be read: the parent and other skills are still found. Test in Task 1.
+2. A nested `SKILL.md` that cannot be read: unchanged from today, the parent is skipped too (hashing reads every file under it), and sibling skills are still found. The existing unreadable-file test covers this; no new test.
 3. A symlinked folder inside a skill: not walked. Covered by existing symlink tests; Task 1 adds no new code for it.
 4. A skill nested under `skills_dir` whose root also has `SKILL.md`: the root one is ignored, the nested one found. Existing `rootskill` test keeps passing.
 5. A real pull of a repo with nested skills: both land in the manifest and both are found by ID. Test in Task 2.
@@ -53,14 +53,6 @@ it('three levels of nesting', async () => {
   await put(root, 'skills/a/b/SKILL.md', skillMd('b'));
   await put(root, 'skills/a/b/c/SKILL.md', skillMd('c'));
   expect(await ids(root, 'skills')).toEqual(['a', 'a/b', 'a/b/c']);
-});
-it.skipIf(process.getuid?.() === 0)('an unreadable nested SKILL.md does not drop the parent', async () => {
-  const root = await tmpDir();
-  await put(root, 'skills/a/SKILL.md', skillMd('a'));
-  await put(root, 'skills/a/b/SKILL.md', skillMd('b'));
-  await chmod(join(root, 'skills/a/b/SKILL.md'), 0o000);
-  try { expect(await ids(root, 'skills')).toEqual(['a']); }
-  finally { await chmod(join(root, 'skills/a/b/SKILL.md'), 0o600); }
 });
 ```
 
