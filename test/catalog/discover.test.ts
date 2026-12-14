@@ -49,6 +49,14 @@ describe('discoverSkills', () => {
     expect(outer!.id).toBe('outer');
     expect(outer!.files).toContain('references/example/SKILL.md');
   });
+  it.skipIf(process.getuid?.() === 0)('an unreadable nested SKILL.md skips its skill and the outer one, not siblings', async () => {
+    const root = await tmpDir();
+    await put(root, 's/p/SKILL.md', skillMd('p'));
+    await put(root, 's/p/x/c/SKILL.md', skillMd('c'));
+    await put(root, 's/sib/SKILL.md', skillMd('sib'));
+    await chmod(join(root, 's/p/x/c/SKILL.md'), 0o000);
+    try { expect(await ids(root, 's')).toEqual(['sib']); } finally { await chmod(join(root, 's/p/x/c/SKILL.md'), 0o600); }
+  });
   it('three levels of nesting', async () => {
     const root = await tmpDir();
     await put(root, 'skills/a/SKILL.md', skillMd('a'));

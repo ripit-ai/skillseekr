@@ -137,6 +137,21 @@ describe('mcp server', () => {
     expect(missing).toMatchObject({ isError: true, data: { error: 'not-found' } });
   });
 
+  it('a skill nested inside another is found by search and returned by get_skill under its own id', async () => {
+    const s = await setup({
+      repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: {
+        'skills/outer/SKILL.md': skill('outer', 'OUTER BODY'), 'skills/outer/examples/zebra/SKILL.md': skill('zebra', 'ZEBRA BODY'),
+      } } } },
+      registries: { one: gh('one') },
+    });
+    const search = await s.call('search_skills', { query: 'zebra' });
+    expect(search.data.results.map((r: { id: string }) => r.id)).toEqual(['outer/examples/zebra']);
+    const got = await s.call('get_skill', { skill: 'zebra' });
+    expect(got.data).toMatchObject({ id: 'outer/examples/zebra', name: 'zebra' });
+    expect(got.data.body).toContain('ZEBRA BODY');
+    expect((await s.call('get_skill', { skill: 'outer' })).data.files).toContain('examples/zebra/SKILL.md');
+  });
+
   it('P2-R20: get_skill returns quality findings apart from security.warnings', async () => {
     const s = await setup(fixture());
     const got = await s.call('get_skill', { skill: 'alpha' });
