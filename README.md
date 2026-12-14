@@ -88,7 +88,7 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`; skills may be nested at any depth |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
 | `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth` | A single skill |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
@@ -148,7 +148,7 @@ skillseekr keeps the skills it knows about in a local library. It changes only w
 1. Entries are walked in file order. An include is replaced by the registries in its file, depth first.
 2. The result is one flat list of `github` and `http` registries.
 3. Two registries with the same name: the last one wins.
-4. Skills are indexed per registry. A skill ID is its slash-separated path relative to `skills_dir` (for `http`, the `skill_name`). A nested skill folder inside another skill folder is not indexed separately.
+4. Skills are indexed per registry. A skill ID is its slash-separated path relative to `skills_dir` (for `http`, the `skill_name`). A skill folder inside another skill folder is indexed as its own skill; the outer skill still includes its files.
 5. Two skills with the same ID: the later registry wins. Same name at different paths are different skills.
 
 Every override is recorded. All of them (registry-name and skill-ID overrides) are shown by `registries`, `doctor` and the `list_registries` tool; a skill's own override (what it replaced) is shown by `search`, `show` and the `search_skills` and `get_skill` tools. Every skill also carries `via`, the chain of entry names from your config down to its registry, for example `ripit-ai → data-team → data-skills`, shown by `search`, `show`, `list`, `outdated` and the `search_skills`, `get_skill` and `list_installed` tools. Since later entries win, put personal registries after the org entry to override org skills, or before it to let the org win.
