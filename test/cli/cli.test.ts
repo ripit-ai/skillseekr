@@ -716,7 +716,8 @@ describe('cli security surface', () => {
 
   it('P2-3: allow --yes then search shows [allowed by user: rules]; allow --list and --json', async () => {
     const spec = withBad();
-    const s = await setup({ registries: { one: gh('one') }, repos: spec });
+    // allow_scripts: the bad skill's finding is in a script; this test is about allow entries.
+    const s = await setup({ registries: { one: { ...gh('one'), allow_scripts: true } }, repos: spec });
     expect((await s.run('search', 'bad')).out).toBe('no matching skills\n');
     const a = await s.run('allow', 'bad', '--reason', 'teaches it', '--yes');
     expect(a.code).toBe(0);

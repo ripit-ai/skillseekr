@@ -88,12 +88,30 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
-| `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth` | A single skill |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
+| `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth`, `allow_scripts` | A single skill. Only `SKILL.md` is fetched, so it can't carry scripts, references or assets (`quality/http-missing-files`) |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
 
 `github` and `http` are the skills-mcp types, unchanged. (`cache_enabled` on an entry is still accepted for skills-mcp compatibility and ignored.) The two `*-registry` types are the includes. Includes nest up to 5 levels deep (the local config is level 0). Loops are skipped and reported.
+
+### Scripts (`allow_scripts`)
+
+**Skills with scripts are off by default.** A skill with any script file is blocked (`blockedBy.kind: "scripts"`): left out of search, refused by `get_skill`, `read_skill_file` and install, and listed by `doctor`. Installed copies with scripts show as blocked in `list` and `doctor`; they are not deleted. A script is any file the scanner treats as one: `.sh .bash .zsh .py .js .mjs .cjs .ts .rb .pl .ps1`, a `#!` first line, `Makefile`, `justfile`, `.envrc`, `package.json`, or a file the skill runs through an interpreter. A skill that contains a nested skill with scripts has those scripts too. `skillseekr scan` marks skills that have scripts.
+
+Allow them in your local config, at the top level or on a `github`/`http` entry:
+
+```jsonc
+{
+  "allow_scripts": ["pdf-forms"],   // true, false (default) or a list of skill IDs, for every registry
+  "registries": {
+    "team": { "type": "github", "owner": "acme", "repo": "skills", "skills_dir": "skills", "ref": "main",
+              "allow_scripts": true }  // this repo's own setting beats the top-level one
+  }
+}
+```
+
+An entry's setting applies to every registry from the same repo (`github`: owner/repo, any ref, case-insensitive; `http`: the same `url`), including ones that come from included files. In an included registries file `allow_scripts` is ignored, with the warning `config/untrusted-allow-scripts`: whoever writes a shared file must not decide what code runs on your machine. A change takes effect on the next catalog load, without an update. A `block` entry and critical scan findings come first: a skill they block is reported for them, and an `allow` entry that lifts a scan block does not lift the scripts block.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
 
@@ -192,8 +210,8 @@ Agents get exactly these tools from `skillseekr mcp`:
 
 | Tool | Input | Use |
 |---|---|---|
-| `search_skills` | `query`, optional `limit` | Find skills (metadata only) |
-| `get_skill` | `skill` (ID or unique name) | `SKILL.md` body, file list, library folder path, registry, `via`, overrides. A `SKILL.md` over 1 MB comes back as `skillMd: {kind: "too_large", size, path}` instead of `body`. Installs nothing |
+| `search_skills` | `query`, optional `limit` | Find skills (metadata only, with `compatibility` when the skill declares it) |
+| `get_skill` | `skill` (ID or unique name) | `SKILL.md` body, file list, library folder path, registry, `via`, overrides, and the frontmatter's `license`, `compatibility`, `metadata` and `allowedTools` when present. A `SKILL.md` over 1 MB comes back as `skillMd: {kind: "too_large", size, path}` instead of `body`. Installs nothing |
 | `read_skill_file` | `skill`, `path` | A supporting file. `..`, absolute paths and symlinks are refused; large or binary files return metadata |
 | `install_skill` | `skill`, optional `scope` (`project` or `user`) | Install, only when the user asks or agrees. Returns the install folders and the tools that will load it (all three for `project`) |
 | `list_installed` | optional `scope` | Installed skills with `registry`, `via`, status, `security`, and `allowedBy`/`allowedRules` for an allowed copy |
@@ -221,7 +239,7 @@ Security labels in results:
 }
 ```
 
-  For a `block` entry, `blockedBy.kind` is `deny`, `findings` may be empty, and a `reason` field carries the entry's reason.
+  For a `block` entry, `blockedBy.kind` is `deny`, `findings` may be empty, and a `reason` field carries the entry's reason. For a skill blocked by `allow_scripts`, `blockedBy` is `{ kind: "scripts", files: [...] }` (up to 5 files).
 
 ## Offline and stale behaviour
 
@@ -280,7 +298,7 @@ Targets: `text` is Markdown, frontmatter and every non-script text file; `script
 | `weak/broad-rm` | warning | script |
 | `weak/chmod-777` | warning | all |
 
-Other finding IDs: `integrity/unscannable-file` and `integrity/signature` (both critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
+Other finding IDs: `integrity/unscannable-file` and `integrity/signature` (both critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). Warnings for the [Agent Skills spec](https://agentskills.io/specification): `quality/name-format` (1–64 characters of `a-z`, `0-9`, `-`; no leading, trailing or double `-`), `quality/description-too-long` (over 1,024), `quality/license-file-missing`, `quality/compatibility-invalid` (not text of 1–500 characters), `quality/metadata-invalid` (not a map of strings), `quality/allowed-tools-invalid`, `quality/skill-md-long` (over 500 lines or about 5,000 tokens), `quality/reference-chain` (a linked file that links on) and `quality/http-missing-files`. `validate <folder>` also checks skills nested in the folder. `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
 
 A weak-signal warning is dropped when a stronger rule matched the same line. Rules are ported from [skillyard](https://github.com/agentwik-labs/skillyard) (see [Credits](#credits)).
 

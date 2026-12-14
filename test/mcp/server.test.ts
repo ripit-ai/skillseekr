@@ -363,7 +363,8 @@ describe('mcp server', () => {
     });
 
     it('P2-5: a warned skill carries security.warnings in search and get_skill; an allowed one carries allowedBy and allowedRules', async () => {
-      const s = await setup({ repos: secRepos(), registries: { one: gh('one') } });
+      // allow_scripts: the allowed skill's finding is in a script; this test is about warned and allowed verdicts.
+      const s = await setup({ repos: secRepos(), registries: { one: { ...gh('one'), allow_scripts: true } } });
       const hit = (await s.call('search_skills', { query: 'warn' })).data.results.find((h: { id: string }) => h.id === 'warn');
       expect(hit.security.status).toBe('warned');
       expect(hit.security.warnings).toBeGreaterThan(0);
@@ -373,7 +374,7 @@ describe('mcp server', () => {
       expect(got.data.security).not.toHaveProperty('allowedBy');
 
       const hash = (await createEngine(s.ctx).catalog()).byId('bad')!.contentHash;
-      await writeConfig(s.dir, { allow: { bad: { content_hash: hash, rules: ['download-and-run/curl-pipe-shell'], reason: 'reviewed', added: '2026-11-14' } } });
+      await writeConfig(s.dir, { allow_scripts: true, allow: { bad: { content_hash: hash, rules: ['download-and-run/curl-pipe-shell'], reason: 'reviewed', added: '2026-11-14' } } });
       const allowed = await s.call('get_skill', { skill: 'bad' });
       expect(allowed.isError).toBe(false);
       expect(allowed.data.security).toMatchObject({ status: 'allowed', allowedBy: 'user', allowedRules: ['download-and-run/curl-pipe-shell'] });

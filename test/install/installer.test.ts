@@ -453,6 +453,18 @@ describe('blocked skills and installed-copy security', () => {
     expect((await updateInstalled(catalogOf(), ctx, { force: false, name: 'b' }))[0]).toMatchObject({ result: 'missing-from-catalog' });
   });
 
+  it('securityOfInstalled: an installed copy with scripts is blocked unless allowed; a removed registry uses the top-level value', async () => {
+    const { src, ctx } = await setup();
+    const skill = await mkSkill(src, 'a', { 'SKILL.md': '---\nname: a\n---\nhi', 'scripts/run.py': 'print(1)\n' });
+    await installSkill(skill, 'project', ctx);
+    const i = await installedOf(ctx, 'a');
+    const gone = { name: 'other', via: ['other'], entry: {} } as unknown as ResolvedRegistry; // the copy's registry "reg" is not here
+    const cat = (scripts?: Policy['scripts']) => new Catalog([{ registry: gone, skills: [] }], [], [], false, { sources: [], trust: [], ...(scripts && { scripts }) });
+    expect(await securityOfInstalled(i, cat(), ctx)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } });
+    expect((await securityOfInstalled(i, cat({ global: ['a'], repos: [] }), ctx)).status).toBe('clean');
+    expect((await securityOfInstalled(i, cat({ global: false, repos: [{ key: 'gh:o/r', value: true }] }), ctx)).status).toBe('blocked');
+  });
+
   it('securityOfInstalled uses the catalog cacheDir: the second scan hits the cache', async () => {
     const { src, ctx } = await setup();
     const skill = await mkSkill(src, 'a');

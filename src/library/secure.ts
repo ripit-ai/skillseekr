@@ -4,6 +4,7 @@ import type { CatalogSkill } from '../catalog/catalog.js';
 import type { DiscoveredSkill } from '../catalog/discover.js';
 import { scanCacheDir } from '../paths.js';
 import { evaluate, sameOrNested } from '../policy/evaluate.js';
+import { scriptsPolicy } from '../policy/scripts.js';
 import type { Policy } from '../policy/types.js';
 import { cachedScan } from '../scan/cache.js';
 import { qualityFindings, readSkillMd } from '../scan/quality.js';
@@ -30,13 +31,14 @@ function signatureFinding(r: { changed: string[]; error?: string }): Finding {
  * once) plus the honoured policy includes as of the last update. A manifest written before policy includes were
  * stored, with a policy include, gets a `policy/source-unavailable` error until the next update.
  */
-export function policyFor(config: Pick<Config, 'path' | 'policy'>, m: Manifest): { policy: Policy; problems: Problem[] } {
+export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, m: Manifest): { policy: Policy; problems: Problem[] } {
   const policy: Policy = {
     sources: [
       { source: { kind: 'local', file: config.path }, allow: config.policy.allow, block: config.policy.block },
       ...(m.policy ?? []).map((p) => ({ source: { kind: 'include' as const, name: p.name, via: p.via, file: p.file }, allow: p.allow, block: p.block })),
     ],
     trust: config.policy.trust,
+    scripts: scriptsPolicy(config),
   };
   const problems: Problem[] = m.policy === undefined
     ? m.includes.filter((i) => i.policy).map((i) => ({
@@ -65,8 +67,11 @@ export async function secureSkills(
   for (const s of [...skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const findings: Finding[] = [];
     let quality: Finding[] = [];
+    let scripts: string[] = [];
     try {
-      findings.push(...(await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files))).findings);
+      const r = await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files));
+      findings.push(...r.findings);
+      scripts = r.scripts;
       quality = await qualityFindings(s, await readSkillMd(s.dir), { http: entry.type === 'http' });
       // A nested skill with no signature of its own is covered by an outer skill whose signature checked out:
       // that signature covers every file under the outer folder, the nested ones included.
@@ -80,7 +85,7 @@ export async function secureSkills(
       // Fail closed for this skill only; its siblings and the registry still load. Not cached, so it is retried.
       findings.push({ rule: UNSCANNABLE_RULE, severity: 'critical', file: 'SKILL.md', line: 1, message: `scan failed: ${msg(e)}` });
     }
-    out.push({ ...s, security: evaluate(s, findings, policy), quality });
+    out.push({ ...s, security: evaluate({ ...s, entry }, findings, policy, scripts), quality });
   }
   // A skill's folder ships the skills nested in it: a block entry on one (an id block already does this in evaluate;
   // a content_hash block needs it here) blocks the skills nested in it and the skills that contain it.
@@ -103,7 +108,7 @@ export async function secureSkills(
  * manifest's, as reads report them.
  */
 export async function securedCatalog(
-  ctx: Ctx, config: Pick<Config, 'path' | 'policy'>, libDir: string, m: Manifest,
+  ctx: Ctx, config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, libDir: string, m: Manifest,
   problems: Problem[] = readProblems(m), deps: SecureDeps = {},
 ): Promise<ReturnType<typeof catalogFromManifest> & { policy: Policy; problems: Problem[] }> {
   const { policy, problems: policyProblems } = policyFor(config, m);

@@ -2,7 +2,7 @@ import { lstat, open } from 'node:fs/promises';
 import { resolve, sep, isAbsolute } from 'node:path';
 import type { DiscoveredSkill } from './discover.js';
 import type { ResolvedRegistry, Override } from '../resolve/resolve.js';
-import type { Problem } from '../types.js';
+import type { Problem, SourceEntry } from '../types.js';
 import { CLEAN, type Security, type SecurityStatus } from '../policy/evaluate.js';
 import { EMPTY_POLICY, type Policy } from '../policy/types.js';
 import { Bm25Index } from './search.js';
@@ -40,6 +40,9 @@ export function blockedReason(sec: Security): string {
     const where = by.source.kind === 'local' ? 'the local config' : `policy include "${by.source.name}"`;
     return `a block entry (${what}) in ${where}: ${by.entry.reason.trim().replace(/\.+$/, '')}`;
   }
+  if (by?.kind === 'scripts') {
+    return `it has scripts (${by.files.join(', ')}) and allow_scripts is off; set allow_scripts for this repo or skill in your config`;
+  }
   const f = sec.findings.find((x) => x.severity === 'critical');
   return f ? `${f.rule} in ${f.file}:${f.line}` : 'a critical finding';
 }
@@ -55,6 +58,8 @@ export class Catalog {
   /** Where scan results are cached, when the engine built this catalog; installed-copy scans use it. */
   readonly cacheDir?: string;
   private readonly ids = new Map<string, SkillRecord>();
+  /** Each registry's own entry, by registry name (installed copies are matched to their repo through it). */
+  private readonly entries = new Map<string, SourceEntry>();
   private index?: Bm25Index;
   /** Skills search may return: everything but blocked ones, which are also left out of the index. */
   private readonly searchable: SkillRecord[];
@@ -66,6 +71,8 @@ export class Catalog {
     const skillOverrides: Override[] = [];
     for (const r of perRegistry) {
       const instructions = r.registry.entry.instructions;
+      const e = r.registry.entry as { type?: string } | undefined;
+      if (e?.type === 'github' || e?.type === 'http') this.entries.set(r.registry.name, r.registry.entry as SourceEntry);
       for (const s of r.skills) {
         const prev = this.ids.get(s.id);
         if (prev) {
@@ -89,6 +96,11 @@ export class Catalog {
     this.policy = policy;
     if (cacheDir !== undefined) this.cacheDir = cacheDir;
     this.searchable = this.skills.filter((s) => s.security.status !== 'blocked');
+  }
+
+  /** The source entry of a registry in this catalog, by name; undefined for an unknown or removed registry. */
+  entryOf(registry: string): SourceEntry | undefined {
+    return this.entries.get(registry);
   }
 
   /** Blocked skills, sorted by id. They stay findable by lookup/byId so callers can explain the refusal. */

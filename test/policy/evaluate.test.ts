@@ -30,6 +30,16 @@ describe('evaluate', () => {
     expect(evaluate({ id: 'o/ski', contentHash: H2 }, [], p).status).toBe('clean');
   });
 
+  it('scripts: blocked unless allow_scripts allows them; an unknown source uses the top-level value', () => {
+    const base = pol();
+    expect(evaluate(skill, [], base, ['scripts/a.py'])).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/a.py'] } });
+    expect(evaluate(skill, [], base, [])).toEqual({ status: 'clean', findings: [] });
+    const listed: Policy = { ...base, scripts: { global: ['o/skill'], repos: [] } };
+    expect(evaluate(skill, [], listed, ['scripts/a.py']).status).toBe('clean');
+    const many = Array.from({ length: 8 }, (_, i) => `s${i}.py`);
+    expect((evaluate(skill, [], base, many).blockedBy as { files: string[] }).files).toHaveLength(5);
+  });
+
   it('CLEAN is frozen', () => {
     expect(CLEAN).toEqual({ status: 'clean', findings: [] });
     expect(Object.isFrozen(CLEAN)).toBe(true);

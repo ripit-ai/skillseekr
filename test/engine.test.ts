@@ -519,6 +519,64 @@ describe('engine security', () => {
     expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
   });
 
+  describe('allow_scripts', () => {
+    const withScript = { 'skills/a/SKILL.md': good('a'), 'skills/a/scripts/run.py': 'print(1)\n', 'skills/b/SKILL.md': good('b'), 'skills/b/scripts/run.py': 'print(2)\n', 'skills/c/SKILL.md': good('c') };
+
+    it('by default a skill with scripts is blocked, hidden from search, and refused with the reason', async () => {
+      const s = await setup({ repos: { 'o/r': repoWith(withScript) } });
+      await s.write({ r: gh('r') });
+      await pull(s.ctx);
+      const c = await createEngine(s.offline).catalog();
+      expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } });
+      expect(c.byId('c')!.security.status).toBe('clean');
+      expect(c.search('helper release notes').map((h) => h.id)).toEqual(['c']);
+      const read = await c.readFile(c.byId('a')!, 'SKILL.md');
+      expect(read.kind === 'refused' && read.reason).toContain('allow_scripts');
+    });
+
+    it('top-level true allows every skill with scripts; a repo list allows only its ids', async () => {
+      const s = await setup({ repos: { 'o/r': repoWith(withScript) } });
+      await s.write({ r: gh('r') }, { allow_scripts: true });
+      await pull(s.ctx);
+      const all = await createEngine(s.offline).catalog();
+      expect([all.byId('a')!.security.status, all.byId('b')!.security.status]).toEqual(['clean', 'clean']);
+      await s.write({ r: gh('r', { allow_scripts: ['a'] }) }, { allow_scripts: true });
+      const some = await createEngine(s.offline).catalog();
+      expect([some.byId('a')!.security.status, some.byId('b')!.security.status]).toEqual(['clean', 'blocked']);
+    });
+
+    it('a change to allow_scripts applies at the next catalog load, without an update', async () => {
+      const s = await setup({ repos: { 'o/r': repoWith(withScript) } });
+      await s.write({ r: gh('r') });
+      await pull(s.ctx);
+      const engine = createEngine(s.offline);
+      expect((await engine.catalog()).byId('a')!.security.status).toBe('blocked');
+      await s.write({ r: gh('r') }, { allow_scripts: ['a'] });
+      expect((await engine.catalog()).byId('a')!.security.status).toBe('clean');
+    });
+
+    it('an allow entry lifts a scan block but not a scripts block', async () => {
+      const s = await setup({ repos: { 'o/r': repoWith({ 'skills/bad/SKILL.md': good('bad'), 'skills/bad/scripts/a.sh': CURL }) } });
+      await s.write({ r: gh('r') }, { allow_scripts: true });
+      await pull(s.ctx);
+      const scanned = (await createEngine(s.offline).catalog()).byId('bad')!;
+      expect(scanned.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scan' } });
+      const rules = (scanned.security.blockedBy as { rules: string[] }).rules;
+      const allow = { bad: { content_hash: scanned.contentHash, rules, reason: 'reviewed', added: '2026-12-14' } };
+      await s.write({ r: gh('r') }, { allow, allow_scripts: true });
+      expect((await createEngine(s.offline).catalog()).byId('bad')!.security.status).toBe('allowed');
+      await s.write({ r: gh('r') }, { allow });
+      expect((await createEngine(s.offline).catalog()).byId('bad')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts' } });
+    });
+
+    it('a block entry is reported before a scripts block', async () => {
+      const s = await setup({ repos: { 'o/r': repoWith(withScript) } });
+      await s.write({ r: gh('r') }, { block: [{ id: 'a', reason: 'no', added: '2026-12-14' }] });
+      await pull(s.ctx);
+      expect((await createEngine(s.offline).catalog()).byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    });
+  });
+
   it('a local policy/invalid-entry is reported once, from the current config', async () => {
     const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': good('a') }) } });
     await s.write({ r: gh('r') }, { block: [{ id: 'a' }] });
@@ -572,7 +630,8 @@ describe('engine security', () => {
 
   describe('P2-12 signatures', () => {
     const body = { 'SKILL.md': good('a'), 'scripts/run.py': 'print("hi")\n' };
-    const trustCfg = (publicKey: string) => ({ trust: [{ owner: 'O', public_keys: [publicKey] }] }); // case-insensitive owner
+    // allow_scripts: the sample skill has scripts/run.py; these tests are about signatures, not scripts.
+    const trustCfg = (publicKey: string) => ({ trust: [{ owner: 'O', public_keys: [publicKey] }], allow_scripts: true }); // case-insensitive owner
 
     it('a trusted owner with a correctly signed skill loads clean', async () => {
       const k = createKeyPair();
@@ -644,10 +703,10 @@ describe('engine security', () => {
     it('a key placed in an included registries file has no effect: the owner is not trusted, the skill loads clean', async () => {
       const k = createKeyPair();
       const s = await setup({ repos: {
-        'o/inc': repoWith({ 'registries.jsonc': JSON.stringify({ registries: { r: gh('r') }, ...trustCfg(k.publicKey) }) }),
+        'o/inc': repoWith({ 'registries.jsonc': JSON.stringify({ registries: { r: gh('r') }, trust: trustCfg(k.publicKey).trust }) }),
         'o/r': repoWith({ 'skills/a/SKILL.md': body['SKILL.md'], 'skills/a/scripts/run.py': body['scripts/run.py'] }, SHA2),
       } });
-      await s.write({ inc: { ...incl('inc'), policy: true } });
+      await s.write({ inc: { ...incl('inc'), policy: true } }, { allow_scripts: true });
       await pull(s.ctx);
       const cat = await createEngine(s.offline).catalog();
       expect(cat.problems.map((p) => p.code)).toEqual(['policy/ignored-trust']);
