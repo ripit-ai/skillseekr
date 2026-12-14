@@ -152,6 +152,17 @@ describe('mcp server', () => {
     expect((await s.call('get_skill', { skill: 'outer' })).data.files).toContain('examples/zebra/SKILL.md');
   });
 
+  it('get_skill and search_skills return the optional spec fields', async () => {
+    const md = '---\nname: fielded\ndescription: fielded helps with fielded tasks\nlicense: MIT\ncompatibility: Claude Code only\nmetadata:\n  owner: team\nallowed-tools: Read\n---\nbody\n';
+    const s = await setup({ repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/fielded/SKILL.md': md, 'skills/plain/SKILL.md': skill('plain') } } } }, registries: { one: gh('one') } });
+    const got = await s.call('get_skill', { skill: 'fielded' });
+    expect(got.data).toMatchObject({ license: 'MIT', compatibility: 'Claude Code only', metadata: { owner: 'team' }, allowedTools: 'Read' });
+    expect((await s.call('search_skills', { query: 'fielded' })).data.results[0]).toMatchObject({ id: 'fielded', compatibility: 'Claude Code only' });
+    const plain = await s.call('get_skill', { skill: 'plain' });
+    expect(plain.data).not.toHaveProperty('compatibility');
+    expect((await s.call('search_skills', { query: 'plain' })).data.results[0]).not.toHaveProperty('compatibility');
+  });
+
   it('P2-R20: get_skill returns quality findings apart from security.warnings', async () => {
     const s = await setup(fixture());
     const got = await s.call('get_skill', { skill: 'alpha' });

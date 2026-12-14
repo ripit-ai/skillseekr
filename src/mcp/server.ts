@@ -9,6 +9,7 @@ import { defaultContext, type Ctx } from '../context.js';
 import { createEngine, type Engine } from '../engine.js';
 import { InstallError, installSkill, listInstalled, statusOf } from '../install/installer.js';
 import type { Catalog, SkillRecord } from '../catalog/catalog.js';
+import { optionalFields } from '../catalog/discover.js';
 import { runUpdate } from '../library/update.js';
 import type { Problem } from '../types.js';
 
@@ -105,6 +106,7 @@ export function createMcpServer(engine: Engine, ctx: Ctx, opts: { rootsTimeoutMs
         if (f.kind === 'missing') return fail({ error: 'not-found', message: `SKILL.md of "${s.id}" is missing from the skill library; run 'skillseekr update'` });
         return ok({
           id: s.id, name: s.name, description: s.description, registry: s.registry, via: s.via,
+          ...optionalFields(s.fields),
           // Over 1 MB (or binary): metadata only, like read_skill_file.
           ...(f.kind === 'text' ? { body: f.content } : { skillMd: { kind: f.kind, size: f.size, path: f.path } }),
           security: {

@@ -57,6 +57,16 @@ describe('discoverSkills', () => {
     await chmod(join(root, 's/p/x/c/SKILL.md'), 0o000);
     try { expect(await ids(root, 's')).toEqual(['sib']); } finally { await chmod(join(root, 's/p/x/c/SKILL.md'), 0o600); }
   });
+  it('optional spec fields are read into fields; badly typed ones are left out', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/f/SKILL.md', '---\nname: f\ndescription: d\nlicense: Apache-2.0\ncompatibility: Needs network access\nmetadata:\n  version: "1.0"\nallowed-tools: Bash(git:*) Read\n---\n');
+    await put(root, 'skills/g/SKILL.md', '---\nname: g\ndescription: d\nmetadata:\n  a: 1\ncompatibility: 5\n---\n');
+    await put(root, 'skills/h/SKILL.md', skillMd('h'));
+    const [f, g, h] = await discoverSkills(root, 'skills');
+    expect(f!.fields).toEqual({ license: 'Apache-2.0', compatibility: 'Needs network access', metadata: { version: '1.0' }, allowedTools: 'Bash(git:*) Read' });
+    expect(g!.fields).toBeUndefined();
+    expect(h!.fields).toBeUndefined();
+  });
   it('three levels of nesting', async () => {
     const root = await tmpDir();
     await put(root, 'skills/a/SKILL.md', skillMd('a'));

@@ -25,6 +25,8 @@ export interface SearchHit {
   security: { status: SecurityStatus; allowedBy?: string; allowedRules?: string[]; warnings: number };
   /** Number of quality findings (P2-R20); not security warnings. */
   quality: number;
+  /** The skill's `compatibility` frontmatter (environment it needs), when it has one. */
+  compatibility?: string;
 }
 
 /**
@@ -183,6 +185,7 @@ export class Catalog {
             warnings: s.security.findings.filter((f) => f.severity === 'warning').length,
           },
           quality: s.quality.length,
+          ...(s.fields?.compatibility !== undefined && { compatibility: s.fields.compatibility }),
         });
       }
     });

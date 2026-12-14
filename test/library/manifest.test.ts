@@ -22,6 +22,13 @@ describe('manifest', () => {
     const { statSync } = await import('node:fs');
     expect(statSync(manifestFile(dir)).mode & 0o777).toBe(0o600);
   });
+  it('round-trips a skill with optional spec fields', async () => {
+    const dir = await tmpDir();
+    const m = sample();
+    m.sources[0]!.skills[0]!.fields = { license: 'MIT', compatibility: 'c', metadata: { k: 'v' }, allowedTools: ['Read'] };
+    await writeManifest(dir, m);
+    expect(await readManifest(dir)).toEqual(m);
+  });
   it('undefined when missing, wrong version or unparsable', async () => {
     const dir = await tmpDir();
     expect(await readManifest(dir)).toBeUndefined();
