@@ -80,7 +80,8 @@ Also:
   cache version changes so old entries are rescanned).
 - A skill with any script file, not allowed, gets security status `blocked` with
   `blockedBy: { kind: 'scripts', files: [...] }` (first few files). Order of precedence: a `block` entry first, then
-  scripts, then scan findings. An `allow` entry (which lifts scan blocks) does not lift a scripts block.
+  critical scan findings (the more serious reason is the one shown), then scripts. An `allow` entry lifts only the scan
+  block; a skill it lifts that has scripts is still blocked for scripts unless `allow_scripts` allows it.
 - `blockedReason`: `it has scripts (scripts/run.sh, …) and allow_scripts is off; set allow_scripts for this repo or
   skill in your config`.
 - Consequences through the existing blocked path: hidden from search, `get_skill`/`read_skill_file`/install refuse with
