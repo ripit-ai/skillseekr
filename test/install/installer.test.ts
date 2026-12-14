@@ -466,7 +466,7 @@ describe('blocked skills and installed-copy security', () => {
     const file = join(cacheDir, 'scan', RULES_VERSION, `${hash.slice(7)}.json`);
     expect(await exists(file)).toBe(true);
     // Plant a marked entry for the same hash: only a cache hit can return it.
-    await writeFile(file, JSON.stringify({ contentHash: hash, result: { findings: [{ rule: 'x/planted', severity: 'warning', file: 'SKILL.md', line: 1, message: 'm' }], critical: 0, warning: 1 } }));
+    await writeFile(file, JSON.stringify({ contentHash: hash, result: { findings: [{ rule: 'x/planted', severity: 'warning', file: 'SKILL.md', line: 1, message: 'm' }], critical: 0, warning: 1, scripts: [] } }));
     const second = await securityOfInstalled(i, cat, ctx);
     expect(first.findings.some((f) => f.rule === 'x/planted')).toBe(false);
     expect(second.findings.some((f) => f.rule === 'x/planted')).toBe(true);
