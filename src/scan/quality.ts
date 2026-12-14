@@ -1,7 +1,8 @@
 // Skill quality warnings and near-duplicate detection (Phase 2, Task 3). All findings are warnings.
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { tokenize } from '../catalog/search.js';
+import { parseFrontmatter } from '../catalog/frontmatter.js';
 import { MAX_FILE_BYTES } from '../catalog/limits.js';
 import { SKILL_SCAN_BUDGET, type Finding } from './scan.js';
 
@@ -72,7 +73,99 @@ function brokenReferences(skillMd: string, files: string[]): Finding[] {
   return out;
 }
 
-export async function qualityFindings(skill: { description: string; dir: string; files: string[] }, skillMd: string): Promise<Finding[]> {
+const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_NAME = 64;
+const MAX_DESCRIPTION = 1024;
+const MAX_COMPATIBILITY = 500;
+const MAX_SKILL_MD_LINES = 500;
+const MAX_BODY_TOKENS = 5000; // estimated as characters / 4
+
+/** Local link targets on one Markdown line: [text](target) links and backticked skill paths. */
+function lineTargets(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) {
+    const t = localTarget(m[1]!);
+    if (t !== undefined) out.push(t);
+  }
+  return out;
+}
+
+/** Agent Skills spec rules on the frontmatter and on SKILL.md's size (all warnings). */
+function specFindings(data: Record<string, unknown>, files: Set<string>, skillMd: string, body: string): Finding[] {
+  const out: Finding[] = [];
+  const name = typeof data.name === 'string' ? data.name.trim() : '';
+  if (name !== '' && (name.length > MAX_NAME || !NAME_RE.test(name))) {
+    out.push(warn('quality/name-format', 1, `name "${name}" breaks the spec: 1-${MAX_NAME} characters of a-z, 0-9 and "-", not starting or ending with "-", no "--"`));
+  }
+  if (typeof data.description === 'string' && data.description.trim().length > MAX_DESCRIPTION) {
+    out.push(warn('quality/description-too-long', 1, `description is ${data.description.trim().length} characters, over the spec's ${MAX_DESCRIPTION}`));
+  }
+  if (typeof data.license === 'string') {
+    const first = data.license.trim().split(/\s+/)[0] ?? '';
+    const path = first.replace(/[.,;:]+$/, '');
+    if (/\/|\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !files.has(posix.normalize(path.replace(/^(\.\/)+/, '')))) {
+      out.push(warn('quality/license-file-missing', 1, `license refers to "${path}", which is not in the skill`));
+    }
+  }
+  if ('compatibility' in data) {
+    const c = data.compatibility;
+    if (typeof c !== 'string' || c.trim() === '' || c.length > MAX_COMPATIBILITY) {
+      out.push(warn('quality/compatibility-invalid', 1, `compatibility must be text of 1-${MAX_COMPATIBILITY} characters`));
+    }
+  }
+  if ('metadata' in data) {
+    const m = data.metadata;
+    if (typeof m !== 'object' || m === null || Array.isArray(m) || !Object.values(m).every((v) => typeof v === 'string')) {
+      out.push(warn('quality/metadata-invalid', 1, 'metadata must map string keys to string values (quote numbers, e.g. version: "1.0")'));
+    }
+  }
+  if ('allowed-tools' in data) {
+    const t = data['allowed-tools'];
+    if (!(typeof t === 'string' || (Array.isArray(t) && t.every((v) => typeof v === 'string')))) {
+      out.push(warn('quality/allowed-tools-invalid', 1, 'allowed-tools must be a space-separated string of tools'));
+    }
+  }
+  const lines = skillMd.split(/\r\n|\r|\n/);
+  const lineCount = lines.length - (lines[lines.length - 1] === '' ? 1 : 0);
+  const tokens = Math.ceil(body.trim().length / 4);
+  if (lineCount > MAX_SKILL_MD_LINES) {
+    out.push(warn('quality/skill-md-long', 1, `SKILL.md is ${lineCount} lines; the spec recommends under ${MAX_SKILL_MD_LINES}. Move detail into referenced files`));
+  } else if (tokens > MAX_BODY_TOKENS) {
+    out.push(warn('quality/skill-md-long', 1, `SKILL.md's body is about ${tokens} tokens; the spec recommends under ${MAX_BODY_TOKENS}. Move detail into referenced files`));
+  }
+  return out;
+}
+
+/** Markdown files that SKILL.md links to, which link on to further files in the skill (spec: keep references one level deep). */
+async function referenceChains(dir: string, skillMd: string, files: Set<string>): Promise<Finding[]> {
+  const linked = new Set<string>();
+  for (const line of skillMd.split(/\r\n|\r|\n/)) {
+    for (const t of lineTargets(line)) {
+      const norm = posix.normalize(t.replace(/^(\.\/)+/, ''));
+      if (/\.md$/i.test(norm) && files.has(norm) && norm !== 'SKILL.md') linked.add(norm);
+    }
+  }
+  const out: Finding[] = [];
+  for (const md of [...linked].sort()) {
+    let text: string;
+    try {
+      const st = await lstat(join(dir, ...md.split('/')));
+      if (!st.isFile() || st.size > MAX_FILE_BYTES) continue;
+      text = await readFile(join(dir, ...md.split('/')), 'utf8');
+    } catch { continue; }
+    const lines = text.split(/\r\n|\r|\n/);
+    const hit = lines.findIndex((l) => lineTargets(l).some((t) => {
+      const r = posix.normalize(posix.join(posix.dirname(md), t));
+      return !r.startsWith('../') && files.has(r) && r !== md;
+    }));
+    if (hit >= 0) {
+      out.push({ rule: 'quality/reference-chain', severity: 'warning', file: md, line: hit + 1, message: `${md} links on to another file; the spec recommends keeping references one level deep from SKILL.md` });
+    }
+  }
+  return out;
+}
+
+export async function qualityFindings(skill: { description: string; dir: string; files: string[] }, skillMd: string, _opts?: { http?: boolean }): Promise<Finding[]> {
   const out: Finding[] = [];
   const description = (skill.description ?? '').trim();
   if (description === '') {
@@ -85,6 +178,10 @@ export async function qualityFindings(skill: { description: string; dir: string;
     }
   }
   out.push(...brokenReferences(skillMd, skill.files));
+  const fm = parseFrontmatter(skillMd);
+  const known = new Set(skill.files);
+  if (fm.ok) out.push(...specFindings(fm.data, known, skillMd, fm.body));
+  out.push(...await referenceChains(skill.dir, skillMd, known));
 
   let total = 0;
   for (const rel of skill.files) {

@@ -327,3 +327,12 @@ describe('downgrade contexts', () => {
     expect(one(file('a.js', 'fetch(`http://127.0.0.1:${port}/s`, { body: process.env.SESSION })\n'), r).severity).toBe('critical');
   });
 });
+
+describe('toolGrants splitting', () => {
+  it('splits a space-separated string outside parentheses, lowercase names included', async () => {
+    const { toolGrants } = await import('../../src/scan/rules.js');
+    expect(toolGrants('Bash(git commit:*) mcp__x__y Read')).toEqual(['Bash(git commit:*)', 'mcp__x__y', 'Read']);
+    expect(toolGrants('Read, Grep,Bash(git:*)')).toEqual(['Read', 'Grep', 'Bash(git:*)']);
+    expect(toolGrants(['Read', 'Bash(git:*)'])).toEqual(['Read', 'Bash(git:*)']);
+  });
+});

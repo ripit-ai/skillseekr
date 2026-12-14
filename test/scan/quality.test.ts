@@ -132,3 +132,85 @@ describe('nearDuplicates', () => {
     expect(nearDuplicates([{ id: 'a', description: 'release notes tool' }, { id: 'b', description: 'release notes tool' }])).toEqual([]);
   });
 });
+
+describe('Agent Skills spec rules (warnings)', () => {
+  const DESC = 'Fills PDF forms from structured data. Use when the user asks to complete a PDF form.';
+  /** A skill folder named `name` with this frontmatter (after name/description), body and extra files. */
+  async function spec(o: { name?: string; folder?: string; front?: string; body?: string; files?: Record<string, string>; desc?: string; http?: boolean }) {
+    const tree = await mkdtemp(join(tmpdir(), 'skillseekr-spec-'));
+    const folder = o.folder ?? o.name ?? 'pdf-forms';
+    const dir = join(tree, folder);
+    await mkdir(dir, { recursive: true });
+    const md = `---\nname: ${o.name ?? 'pdf-forms'}\ndescription: ${JSON.stringify(o.desc ?? DESC)}\n${o.front ?? ''}---\n${o.body ?? 'Body.\n'}`;
+    await writeFile(join(dir, 'SKILL.md'), md);
+    for (const [p, c] of Object.entries(o.files ?? {})) {
+      await mkdir(dirname(join(dir, p)), { recursive: true });
+      await writeFile(join(dir, p), c);
+    }
+    const files = ['SKILL.md', ...Object.keys(o.files ?? {})].sort();
+    return qualityFindings({ description: o.desc ?? DESC, dir, files }, md, o.http ? { http: true } : undefined);
+  }
+
+  it('a valid skill with every optional field gets none of the spec rules', async () => {
+    const f = rules(await spec({ front: 'license: Apache-2.0\ncompatibility: Needs network access\nmetadata:\n  version: "1.0"\nallowed-tools: Bash(git:*) Read\n' }));
+    expect(f.filter((r) => /name-format|too-long|license|compatibility|metadata|allowed-tools|skill-md-long|reference-chain|http/.test(r))).toEqual([]);
+  });
+
+  it('name-format: uppercase, leading/trailing hyphen, --, and over 64 characters', async () => {
+    for (const name of ['PDF-Processing', '-pdf', 'pdf-', 'pdf--processing', 'a'.repeat(65), 'pdf_forms']) {
+      expect(rules(await spec({ name, folder: 'x' })), name).toContain('quality/name-format');
+    }
+    expect(rules(await spec({ name: 'a'.repeat(64) }))).not.toContain('quality/name-format');
+    expect(rules(await spec({ name: 'pdf-forms-2' }))).not.toContain('quality/name-format');
+  });
+
+  it('description-too-long over 1024 characters', async () => {
+    const base = 'Use when filling forms. ';
+    expect(rules(await spec({ desc: base + 'x'.repeat(1025 - base.length) }))).toContain('quality/description-too-long');
+    expect(rules(await spec({ desc: base + 'x'.repeat(1024 - base.length) }))).not.toContain('quality/description-too-long');
+  });
+
+  it('license-file-missing only for a file-like license value that is not in the skill', async () => {
+    expect(rules(await spec({ front: 'license: Proprietary. LICENSE.txt has complete terms\n' }))).not.toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: LICENSE.txt\n' }))).toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: LICENSE.txt\n', files: { 'LICENSE.txt': 'terms' } }))).not.toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: MIT\n' }))).not.toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: GPL-3.0-only\n' }))).not.toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: docs/TERMS\n' }))).toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: https://example.com/l.txt\n' }))).not.toContain('quality/license-file-missing');
+  });
+
+  it('compatibility-invalid: empty, not a string, or over 500 characters', async () => {
+    expect(rules(await spec({ front: `compatibility: ${'x'.repeat(501)}\n` }))).toContain('quality/compatibility-invalid');
+    expect(rules(await spec({ front: `compatibility: ${'x'.repeat(500)}\n` }))).not.toContain('quality/compatibility-invalid');
+    expect(rules(await spec({ front: 'compatibility: 5\n' }))).toContain('quality/compatibility-invalid');
+    expect(rules(await spec({ front: 'compatibility: ""\n' }))).toContain('quality/compatibility-invalid');
+  });
+
+  it('metadata-invalid: not a map of strings', async () => {
+    expect(rules(await spec({ front: 'metadata:\n  version: 1\n' }))).toContain('quality/metadata-invalid');
+    expect(rules(await spec({ front: 'metadata: [a, b]\n' }))).toContain('quality/metadata-invalid');
+    expect(rules(await spec({ front: 'metadata:\n  version: "1"\n' }))).not.toContain('quality/metadata-invalid');
+  });
+
+  it('allowed-tools-invalid: neither a string nor a list of strings; a YAML list is fine', async () => {
+    expect(rules(await spec({ front: 'allowed-tools: 5\n' }))).toContain('quality/allowed-tools-invalid');
+    expect(rules(await spec({ front: 'allowed-tools:\n  - Read\n  - Bash(git:*)\n' }))).not.toContain('quality/allowed-tools-invalid');
+  });
+
+  it('skill-md-long over 500 lines or about 5,000 tokens', async () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n';
+    const head = 4; // ---, name, description, ---
+    expect(rules(await spec({ body: lines(501 - head) }))).toContain('quality/skill-md-long');
+    expect(rules(await spec({ body: lines(500 - head) }))).not.toContain('quality/skill-md-long');
+    expect(rules(await spec({ body: 'x'.repeat(20_001) + '\n' }))).toContain('quality/skill-md-long');
+    expect(rules(await spec({ body: 'x'.repeat(20_000) + '\n' }))).not.toContain('quality/skill-md-long');
+  });
+
+  it('reference-chain: a linked Markdown file that links on to another file', async () => {
+    const f = await spec({ body: 'See [guide](references/guide.md).\n', files: { 'references/guide.md': '# Guide\n\nSee [detail](detail.md).\n', 'references/detail.md': 'x' } });
+    expect(f).toContainEqual(expect.objectContaining({ rule: 'quality/reference-chain', file: 'references/guide.md', line: 3 }));
+    const flat = await spec({ body: 'See [guide](references/guide.md).\n', files: { 'references/guide.md': '# Guide\n\nNo links, [web](https://x.y).\n' } });
+    expect(rules(flat)).not.toContain('quality/reference-chain');
+  });
+});

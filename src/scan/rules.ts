@@ -315,10 +315,24 @@ export function ruleTest(rule: Rule, text: string, file: string): boolean {
 /** Frontmatter keys whose tools the `frontmatter` rules check. */
 export const TOOL_KEYS = ['allowed-tools', 'tools'] as const;
 
+/** Splits on commas, and on whitespace outside parentheses (`Bash(git commit:*)` stays whole). */
+function splitTools(s: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let depth = 0;
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' || (depth === 0 && /\s/.test(ch))) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
 /** The tools a frontmatter value grants: a YAML list, or a comma- or space-separated string (upstream's split). */
 export function toolGrants(value: unknown): string[] {
   const items = Array.isArray(value)
     ? value.filter((v): v is string => typeof v === 'string')
-    : typeof value === 'string' ? value.replace(/[[\]"']/g, '').split(/,|\s(?=[A-Z*])/) : [];
+    : typeof value === 'string' ? splitTools(value.replace(/[[\]"']/g, '')) : [];
   return items.map((t) => t.trim().slice(0, 4096)).filter(Boolean);
 }
