@@ -21,7 +21,7 @@ async function scanOne(target: string, id: string, dir: string, description: str
   return { target, skill: id, dir, status: statusOf(findings), findings, quality };
 }
 
-/** `dir` is a skill folder (has SKILL.md) or a skills root. Never writes into `dir`; `cacheDir` is where results are cached. */
+/** `dir` is a skill folder (has SKILL.md; the skills nested in it are scanned too) or a skills root. Never writes into `dir`; `cacheDir` is where results are cached. */
 export async function scanFolder(target: string, dir: string, cacheDir?: string): Promise<ScannedSkill[]> {
   let isSkill = false;
   try { isSkill = (await lstat(join(dir, 'SKILL.md'))).isFile(); } catch { /* a root */ }
@@ -33,5 +33,9 @@ export async function scanFolder(target: string, dir: string, cacheDir?: string)
   const fm = parseFrontmatter(await readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => ''));
   const description = fm.ok && typeof fm.data.description === 'string' ? fm.data.description : '';
   const { hash, files } = await contentHash(dir);
-  return [await scanOne(target, basename(dir), dir, description, hash, files, cacheDir)];
+  const id = basename(dir);
+  const out = [await scanOne(target, id, dir, description, hash, files, cacheDir)];
+  // skills nested inside this one are skills too (discovery never counts dir itself)
+  for (const s of await discoverSkills(dir, '')) out.push(await scanOne(target, `${id}/${s.id}`, s.dir, s.description, s.contentHash, s.files, cacheDir));
+  return out;
 }

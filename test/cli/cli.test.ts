@@ -1028,6 +1028,17 @@ describe('cli scan', () => {
     expect(file.err).toContain('"file.txt" is not a directory');
   });
 
+  it('scan of a skill folder also reports the skills nested inside it', async () => {
+    const s = await setup();
+    const md = (n: string) => `---\nname: ${n}\ndescription: d\n---\n`;
+    await mkdir(join(s.cwd, 'outer/refs/inner'), { recursive: true });
+    await writeFile(join(s.cwd, 'outer/SKILL.md'), md('outer'));
+    await writeFile(join(s.cwd, 'outer/refs/inner/SKILL.md'), md('inner'));
+    const r = await s.run('scan', 'outer', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).map((x: { skill: string }) => x.skill)).toEqual(['outer', 'outer/refs/inner']);
+  });
+
   it('P2-11: with a real config the cache lives outside the scanned folders and the scanned trees are unchanged', async () => {
     const s = await setup({ registries: {} });
     await homeWith(s);
