@@ -1028,6 +1028,21 @@ describe('cli scan', () => {
     expect(file.err).toContain('"file.txt" is not a directory');
   });
 
+  it('scan marks skills that have scripts, in text and JSON', async () => {
+    const s = await setup();
+    const md = (n: string) => `---\nname: ${n}\ndescription: d\n---\n`;
+    await mkdir(join(s.cwd, 'root/withs/scripts'), { recursive: true });
+    await mkdir(join(s.cwd, 'root/without'), { recursive: true });
+    await writeFile(join(s.cwd, 'root/withs/SKILL.md'), md('withs'));
+    await writeFile(join(s.cwd, 'root/withs/scripts/run.py'), 'print(1)\n');
+    await writeFile(join(s.cwd, 'root/without/SKILL.md'), md('without'));
+    const text = await s.run('scan', 'root');
+    expect(text.out).toMatch(/withs .*\(has scripts\)/);
+    expect(text.out).not.toMatch(/without .*has scripts/);
+    const json = JSON.parse((await s.run('scan', 'root', '--json')).out) as Array<{ skill: string; scripts: string[] }>;
+    expect(json.map((x) => [x.skill, x.scripts]).sort()).toEqual([['without', []], ['withs', ['scripts/run.py']]]);
+  });
+
   it('scan of a skill folder also reports the skills nested inside it', async () => {
     const s = await setup();
     const md = (n: string) => `---\nname: ${n}\ndescription: d\n---\n`;

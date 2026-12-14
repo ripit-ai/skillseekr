@@ -10,7 +10,7 @@ const HEX = 'c'.repeat(64);
 const HASH = `sha256:${HEX}`;
 const result: ScanResult = {
   findings: [{ rule: 'download-and-run/curl-pipe-shell', severity: 'critical', file: 'scripts/a.sh', line: 2, message: 'm' }],
-  critical: 1, warning: 0,
+  critical: 1, warning: 0, scripts: ['scripts/a.sh'],
 };
 
 describe('cachedScan', () => {
@@ -22,6 +22,16 @@ describe('cachedScan', () => {
     const file = join(dir, 'scan', RULES_VERSION, `${HEX}.json`);
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ contentHash: HASH, result });
     expect(await readdir(join(dir, 'scan', RULES_VERSION))).toEqual([`${HEX}.json`]); // no temp files left
+    expect(await cachedScan(dir, HASH, scan)).toEqual(result);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('an entry from before scripts were reported (no scripts field) is a miss', async () => {
+    const dir = await tmpDir();
+    const { scripts: _s, ...old } = result;
+    await mkdir(join(dir, 'scan', RULES_VERSION), { recursive: true });
+    await writeFile(join(dir, 'scan', RULES_VERSION, `${HEX}.json`), JSON.stringify({ contentHash: HASH, result: old }));
+    const scan = vi.fn(async () => result);
     expect(await cachedScan(dir, HASH, scan)).toEqual(result);
     expect(scan).toHaveBeenCalledTimes(1);
   });
@@ -52,7 +62,7 @@ describe('cachedScan', () => {
 
   it('an entry is bound to its key: a clean result copied under another hash is not trusted', async () => {
     const dir = await tmpDir();
-    const clean: ScanResult = { findings: [], critical: 0, warning: 0 };
+    const clean: ScanResult = { findings: [], critical: 0, warning: 0, scripts: [] };
     const other = `sha256:${'d'.repeat(64)}`;
     await cachedScan(dir, other, async () => clean);
     const v = join(dir, 'scan', RULES_VERSION);

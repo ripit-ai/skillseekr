@@ -10,8 +10,10 @@ import { RULES, TOOL_KEYS, ruleMatch, ruleMatches, ruleTest, toolGrants, type Ru
 import { downgradeReason, quotedSpans, readsPatterns, type FileKind, type Span } from './context.js';
 
 export interface Finding { rule: string; severity: 'critical' | 'warning'; file: string; line: number; message: string; downgraded?: string /* reason */ }
-export interface ScanResult { findings: Finding[]; critical: number; warning: number }
+/** scripts: sorted paths of the files treated as scripts (allow_scripts decides whether such a skill may load). */
+export interface ScanResult { findings: Finding[]; critical: number; warning: number; scripts: string[] }
 
+const SHEBANG = /^(?:\xEF\xBB\xBF)?\s*#!/;
 export const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1)$/i;
 /** Files that hold shell commands without a script extension. package.json is scanned whole for its `scripts`. */
 const SCRIPT_NAME = /(?:^|\/)(?:[Mm]akefile|GNUmakefile|\.envrc|\.?[Jj]ustfile|package\.json)$/;
@@ -158,7 +160,7 @@ export async function scanSkillDir(dir: string, files: string[]): Promise<ScanRe
     const read = first ?? (await readRegular(dir, rel));
     if (read === undefined) continue;
     if ('error' in read) skill.findings.push(unscannable(rel, `file could not be read (${read.error})`));
-    else if (read.size > MAX_SCAN_BYTES) skill.findings.push(unscannable(rel, TOO_LARGE));
+    else if (read.size > MAX_SCAN_BYTES) { skill.noteNamed(rel); skill.findings.push(unscannable(rel, TOO_LARGE)); }
     else skill.add(rel, read.content);
   }
   return skill.result();
@@ -202,7 +204,16 @@ class SkillScan {
   /** invoked: files the skill runs through an interpreter, with the languages it runs them as (P2-R19). */
   constructor(private readonly invoked: ReadonlyMap<string, ReadonlySet<Lang>> = new Map()) {}
 
+  readonly scripts = new Set<string>();
+
+  /** A file named like a script, or run through an interpreter, is a script whatever its content. */
+  noteNamed(file: string): void {
+    if (SCRIPT_EXT.test(file) || SCRIPT_NAME.test(file) || this.invoked.has(file)) this.scripts.add(file);
+  }
+
   add(file: string, content: Buffer): void {
+    this.noteNamed(file);
+    if (SHEBANG.test(content.subarray(0, 64).toString('latin1'))) this.scripts.add(file);
     if (content.length > MAX_SCAN_BYTES) { this.findings.push(unscannable(file, TOO_LARGE)); return; }
     const langs = [...(this.invoked.get(file) ?? [])];
     const named = SCRIPT_EXT.test(file) || SCRIPT_NAME.test(file);
@@ -246,7 +257,7 @@ class SkillScan {
     const rank = (f: Finding) => (f.severity === 'critical' ? 0 : 1);
     this.findings.sort((a, b) => rank(a) - rank(b) || byCodeUnit(a.file, b.file) || a.line - b.line || byCodeUnit(a.rule, b.rule));
     const critical = this.findings.filter((f) => f.severity === 'critical').length;
-    return { findings: this.findings, critical, warning: this.findings.length - critical };
+    return { findings: this.findings, critical, warning: this.findings.length - critical, scripts: [...this.scripts].sort(byCodeUnit) };
   }
 }
 

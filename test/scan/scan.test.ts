@@ -67,7 +67,7 @@ describe('scanFiles classification', () => {
     await truncate(join(dir, 'exact.txt'), 10 * MB);
     const res = await scanSkillDir(dir, ['SKILL.md', 'blob.bin', 'exact.txt', 'huge.txt']);
     expect(res).toEqual({
-      critical: 1, warning: 0,
+      critical: 1, warning: 0, scripts: [],
       findings: [{ rule: 'integrity/unscannable-file', severity: 'critical', file: 'huge.txt', line: 1, message: 'file is over 10 MB and was not scanned' }],
     });
   });
@@ -82,7 +82,7 @@ describe('scanFiles classification', () => {
     await symlink(join(outside, 'evil.sh'), join(dir, 'link.sh'));
     await symlink(join(outside, 'sub'), join(dir, 'linkdir'));
     const res = await scanSkillDir(dir, ['SKILL.md', 'link.sh', 'linkdir/evil.sh', '../' + 'x/evil.sh', 'missing.sh']);
-    expect(res).toEqual({ findings: [], critical: 0, warning: 0 });
+    expect(res).toEqual({ findings: [], critical: 0, warning: 0, scripts: [] });
   });
 
   it('scanSkillDir reports posix relative paths and line numbers', async () => {
@@ -254,5 +254,32 @@ describe('ordering and caps', () => {
       ['download-and-run/curl-pipe-shell', 1],
       ['weak/network-call', 2],
     ]);
+  });
+});
+
+describe('script files', () => {
+  const f = (path: string, content: string) => ({ path, content: Buffer.from(content) });
+  it('reports files with a script extension or name, a #! line, or run through an interpreter; not plain docs', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\nRun `bash tools/run.txt` first.\n'),
+      f('scripts/fill.py', 'print(1)\n'),
+      f('bin/tool', '#!/bin/sh\necho hi\n'),
+      f('tools/run.txt', 'echo hi\n'),
+      f('Makefile', 'all:\n\techo hi\n'),
+      f('references/guide.md', '# Guide\n'),
+      f('notes', 'plain notes\n'),
+    ]);
+    expect(r.scripts).toEqual(['Makefile', 'bin/tool', 'scripts/fill.py', 'tools/run.txt']);
+  });
+  it('a skill with no scripts reports none', () => {
+    expect(scanFiles([f('SKILL.md', '---\nname: s\ndescription: d\n---\n')]).scripts).toEqual([]);
+  });
+  it('scanSkillDir reports a script file too large to scan', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await mkdir(join(dir, 'scripts'));
+    await writeFile(join(dir, 'scripts/big.py'), '');
+    await truncate(join(dir, 'scripts/big.py'), 11 * 1024 * 1024);
+    expect((await scanSkillDir(dir, ['SKILL.md', 'scripts/big.py'])).scripts).toEqual(['scripts/big.py']);
   });
 });
