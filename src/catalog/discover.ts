@@ -4,6 +4,8 @@ import { parseFrontmatter } from './frontmatter.js';
 import { contentHash } from './hash.js';
 import { MAX_FILE_BYTES } from './limits.js';
 
+const MAX_COMPATIBILITY = 500;
+
 /** Optional Agent Skills frontmatter fields, kept only when they have the spec's type. */
 export interface SkillFields {
   license?: string;
@@ -33,7 +35,7 @@ export function skillFields(data: Record<string, unknown>): SkillFields | undefi
   const license = str(data.license);
   if (license !== undefined) f.license = license;
   const compatibility = str(data.compatibility);
-  if (compatibility !== undefined) f.compatibility = compatibility;
+  if (compatibility !== undefined) f.compatibility = compatibility.slice(0, MAX_COMPATIBILITY); // spec limit; longer is a warning
   const m = data.metadata;
   if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.values(m).every((v) => typeof v === 'string')) {
     f.metadata = Object.fromEntries(Object.entries(m as Record<string, string>));

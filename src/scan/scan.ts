@@ -14,6 +14,14 @@ export interface Finding { rule: string; severity: 'critical' | 'warning'; file:
 export interface ScanResult { findings: Finding[]; critical: number; warning: number; scripts: string[] }
 
 const SHEBANG = /^(?:\xEF\xBB\xBF)?\s*#!/;
+/** For allow_scripts only (fails closed; scan rules keep SCRIPT_EXT/SCRIPT_NAME): more runnable extensions and any-case names. */
+const RUNNABLE_EXT = /\.(?:bat|cmd|php|lua|tsx|mts|cts|fish|ksh|psm1)$/i;
+const RUNNABLE_NAME = /(?:^|\/)(?:makefile|gnumakefile|\.envrc|\.?justfile|package\.json)$/i;
+/** Executable binaries: ELF, PE (MZ), Mach-O (both byte orders, 32/64-bit) and fat Mach-O. */
+const isBinaryExecutable = (b: Buffer): boolean => {
+  const h = b.subarray(0, 4).toString('hex');
+  return h === '7f454c46' || h.startsWith('4d5a') || ['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe'].includes(h);
+};
 export const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1)$/i;
 /** Files that hold shell commands without a script extension. package.json is scanned whole for its `scripts`. */
 const SCRIPT_NAME = /(?:^|\/)(?:[Mm]akefile|GNUmakefile|\.envrc|\.?[Jj]ustfile|package\.json)$/;
@@ -159,14 +167,17 @@ export async function scanSkillDir(dir: string, files: string[]): Promise<ScanRe
   for (const { rel, read: first } of reads) {
     const read = first ?? (await readRegular(dir, rel));
     if (read === undefined) continue;
-    if ('error' in read) skill.findings.push(unscannable(rel, `file could not be read (${read.error})`));
-    else if (read.size > MAX_SCAN_BYTES) { skill.noteNamed(rel); skill.findings.push(unscannable(rel, TOO_LARGE)); }
+    // allow_scripts fails closed: an unreadable file counts as a script; an oversized one is judged by its start.
+    if ('error' in read) { skill.scripts.add(rel); skill.findings.push(unscannable(rel, `file could not be read (${read.error})`)); continue; }
+    if (read.mode & 0o111) skill.scripts.add(rel); // executable bit: tarballs keep it, and so does install
+    if (read.size > MAX_SCAN_BYTES) { skill.noteContent(rel, read.content); skill.findings.push(unscannable(rel, TOO_LARGE)); }
     else skill.add(rel, read.content);
   }
   return skill.result();
 }
 
-type Read = { size: number; content: Buffer } | { error: string };
+/** content: the whole file, or only its first bytes when it is over MAX_SCAN_BYTES. */
+type Read = { size: number; mode: number; content: Buffer } | { error: string };
 
 async function readRegular(dir: string, rel: string): Promise<Read | undefined> {
   const parts = rel.split('/');
@@ -182,10 +193,14 @@ async function readRegular(dir: string, rel: string): Promise<Read | undefined> 
     try {
       const st = await fh.stat();
       if (!st.isFile()) return undefined;
-      if (st.size > MAX_SCAN_BYTES) return { size: st.size, content: Buffer.alloc(0) };
+      if (st.size > MAX_SCAN_BYTES) {
+        const head = Buffer.alloc(64);
+        const { bytesRead } = await fh.read(head, 0, head.length, 0);
+        return { size: st.size, mode: st.mode, content: head.subarray(0, bytesRead) };
+      }
       const buf = Buffer.alloc(st.size);
       const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-      return { size: bytesRead, content: buf.subarray(0, bytesRead) };
+      return { size: bytesRead, mode: st.mode, content: buf.subarray(0, bytesRead) };
     } finally {
       await fh.close();
     }
@@ -206,14 +221,23 @@ class SkillScan {
 
   readonly scripts = new Set<string>();
 
-  /** A file named like a script, or run through an interpreter, is a script whatever its content. */
+  /**
+   * A file named like a script, extensionless (and not a LICENSE/README-style document), or run through an interpreter
+   * is a script whatever its content.
+   */
   noteNamed(file: string): void {
-    if (SCRIPT_EXT.test(file) || SCRIPT_NAME.test(file) || this.invoked.has(file)) this.scripts.add(file);
+    if (SCRIPT_EXT.test(file) || RUNNABLE_EXT.test(file) || RUNNABLE_NAME.test(file) || this.invoked.has(file)
+      || (EXTENSIONLESS.test(file) && !DOCUMENT_NAME.test(file))) this.scripts.add(file);
+  }
+
+  /** By name, then by its first bytes: a #! line or an executable binary. `head` may be just the start of the file. */
+  noteContent(file: string, head: Buffer): void {
+    this.noteNamed(file);
+    if (SHEBANG.test(head.subarray(0, 64).toString('latin1')) || isBinaryExecutable(head)) this.scripts.add(file);
   }
 
   add(file: string, content: Buffer): void {
-    this.noteNamed(file);
-    if (SHEBANG.test(content.subarray(0, 64).toString('latin1'))) this.scripts.add(file);
+    this.noteContent(file, content);
     if (content.length > MAX_SCAN_BYTES) { this.findings.push(unscannable(file, TOO_LARGE)); return; }
     const langs = [...(this.invoked.get(file) ?? [])];
     const named = SCRIPT_EXT.test(file) || SCRIPT_NAME.test(file);

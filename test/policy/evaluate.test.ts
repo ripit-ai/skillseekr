@@ -34,7 +34,7 @@ describe('evaluate', () => {
     const base = pol();
     expect(evaluate(skill, [], base, ['scripts/a.py'])).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/a.py'] } });
     expect(evaluate(skill, [], base, [])).toEqual({ status: 'clean', findings: [] });
-    const listed: Policy = { ...base, scripts: { global: ['o/skill'], repos: [] } };
+    const listed: Policy = { ...base, scripts: { global: ['o/skill'], local: [] } };
     expect(evaluate(skill, [], listed, ['scripts/a.py']).status).toBe('clean');
     const many = Array.from({ length: 8 }, (_, i) => `s${i}.py`);
     expect((evaluate(skill, [], base, many).blockedBy as { files: string[] }).files).toHaveLength(5);

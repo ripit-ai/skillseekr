@@ -714,6 +714,24 @@ describe('cli security surface', () => {
     expect(a.err).toContain('blocked by a deny entry; allow cannot lift it');
   });
 
+  it('show prints the optional fields with control characters removed', async () => {
+    const md = '---\nname: f\ndescription: f helps with f tasks\nlicense: MIT\ncompatibility: "Needs \\e[31mnet"\n---\n';
+    const spec = { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/f/SKILL.md': md } } } };
+    const s = await setup({ registries: { one: gh('one') }, repos: spec });
+    const r = await s.run('show', 'f');
+    expect(r.out).toContain('license:     MIT');
+    expect(r.out).toMatch(/compatibility: Needs .*net/);
+    expect(r.out).not.toContain('\u001b');
+  });
+
+  it('allow on a skill blocked only for scripts points to allow_scripts', async () => {
+    const spec = { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/sc/SKILL.md': '---\nname: sc\ndescription: sc helps with sc tasks\n---\n', 'skills/sc/scripts/run.py': 'print(1)\n' } } } };
+    const s = await setup({ registries: { one: gh('one') }, repos: spec });
+    const r = await s.run('allow', 'sc', '--reason', 'x', '--yes');
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('allow_scripts');
+  });
+
   it('P2-3: allow --yes then search shows [allowed by user: rules]; allow --list and --json', async () => {
     const spec = withBad();
     // allow_scripts: the bad skill's finding is in a script; this test is about allow entries.

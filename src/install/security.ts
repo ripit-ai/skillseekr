@@ -18,9 +18,9 @@ export async function securityOfInstalled(i: Installed, catalog: Catalog, _ctx: 
     // Quality findings are not security findings (P2-R20); installed copies get the scan only.
     const r = catalog.cacheDir !== undefined ? await cachedScan(catalog.cacheDir, hash, scan) : await scan();
     const findings: Finding[] = [...r.findings];
-    // allow_scripts is matched through the registry the copy came from; a registry no longer configured uses the top level.
-    const entry = catalog.entryOf(i.marker.registry);
-    return evaluate({ id, contentHash: hash, ...(entry && { entry }) }, findings, catalog.policy, r.scripts);
+    // allow_scripts is matched through the registry the copy came from (its marker's name and via); a registry no
+    // longer in the local config gets only the top-level value.
+    return evaluate({ id, contentHash: hash, source: { registry: i.marker.registry, via: i.marker.via } }, findings, catalog.policy, r.scripts);
   } catch (e) {
     const finding: Finding = { rule: UNSCANNABLE_RULE, severity: 'critical', file: 'SKILL.md', line: 1, message: `scan failed: ${e instanceof Error ? e.message : String(e)}` };
     return { status: 'blocked', findings: [finding], blockedBy: { kind: 'scan', rules: [UNSCANNABLE_RULE] } };

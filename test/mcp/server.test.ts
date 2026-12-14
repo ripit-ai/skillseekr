@@ -163,6 +163,13 @@ describe('mcp server', () => {
     expect((await s.call('search_skills', { query: 'plain' })).data.results[0]).not.toHaveProperty('compatibility');
   });
 
+  it('a skill blocked for scripts is refused with a reason saying how to allow it', async () => {
+    const s = await setup({ repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/sc/SKILL.md': skill('sc'), 'skills/sc/scripts/run.py': 'print(1)\n' } } } }, registries: { one: gh('one') } });
+    const got = await s.call('get_skill', { skill: 'sc' });
+    expect(got).toMatchObject({ isError: true, data: { error: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } } });
+    expect(got.data.reason).toContain('allow_scripts');
+  });
+
   it('P2-R20: get_skill returns quality findings apart from security.warnings', async () => {
     const s = await setup(fixture());
     const got = await s.call('get_skill', { skill: 'alpha' });

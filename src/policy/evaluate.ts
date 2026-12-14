@@ -1,7 +1,6 @@
 import type { Finding } from '../scan/scan.js';
 import type { AllowEntry, BlockEntry, Policy, PolicySource } from './types.js';
-import type { SourceEntry } from '../types.js';
-import { NO_SCRIPTS, scriptsAllowed } from './scripts.js';
+import { NO_SCRIPTS, scriptsAllowed, type ScriptsSource } from './scripts.js';
 
 export type SecurityStatus = 'clean' | 'warned' | 'allowed' | 'blocked';
 export interface Security {
@@ -22,9 +21,9 @@ export const sameOrNested = (a: string, b: string): boolean => a === b || b.star
  * Order: a block entry, then critical scan findings not covered by an allow entry, then scripts not allowed. An id block also covers the skills
  * nested inside that id and the skills that contain it, since a skill's folder ships every skill nested in it.
  */
-export function evaluate(skill: { id: string; contentHash: string; entry?: SourceEntry }, findings: Finding[], policy: Policy, scripts: string[] = []): Security {
+export function evaluate(skill: { id: string; contentHash: string; source?: ScriptsSource }, findings: Finding[], policy: Policy, scripts: string[] = []): Security {
   const v = scanVerdict(skill, findings, policy);
-  if (v.status === 'blocked' || scripts.length === 0 || scriptsAllowed(policy.scripts ?? NO_SCRIPTS, skill.entry, skill.id)) return v;
+  if (v.status === 'blocked' || scripts.length === 0 || scriptsAllowed(policy.scripts ?? NO_SCRIPTS, skill.source, skill.id)) return v;
   return { status: 'blocked', findings, blockedBy: { kind: 'scripts', files: scripts.slice(0, MAX_SCRIPT_FILES) } };
 }
 

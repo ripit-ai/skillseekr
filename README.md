@@ -97,21 +97,35 @@ Any command also takes `--config <path>` for one run.
 
 ### Scripts (`allow_scripts`)
 
-**Skills with scripts are off by default.** A skill with any script file is blocked (`blockedBy.kind: "scripts"`): left out of search, refused by `get_skill`, `read_skill_file` and install, and listed by `doctor`. Installed copies with scripts show as blocked in `list` and `doctor`; they are not deleted. A script is any file the scanner treats as one: `.sh .bash .zsh .py .js .mjs .cjs .ts .rb .pl .ps1`, a `#!` first line, `Makefile`, `justfile`, `.envrc`, `package.json`, or a file the skill runs through an interpreter. A skill that contains a nested skill with scripts has those scripts too. `skillseekr scan` marks skills that have scripts.
+**Skills with scripts are off by default.** A skill with any script file is blocked (`blockedBy.kind: "scripts"`): left out of search, refused by `get_skill`, `read_skill_file` and install, and listed by `doctor`. Installed copies with scripts show as blocked in `list` and `doctor`; they are not deleted. `skillseekr scan` marks skills that have scripts.
+
+A script is any of these, and the check fails closed:
+
+- a file named like one: `.sh .bash .zsh .py .js .mjs .cjs .ts .tsx .mts .cts .rb .pl .ps1 .psm1 .bat .cmd .php .lua .fish .ksh` (any case), `Makefile`, `justfile`, `.envrc`, `package.json` (any case);
+- an extensionless file other than `LICENSE`, `README`, `NOTICE`, `CHANGELOG`, `AUTHORS` or `COPYING`;
+- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set;
+- a file the skill runs through an interpreter (`bash tools/run.txt`);
+- a file that could not be read, and every file of a skill whose scan failed.
+
+A skill that contains a nested skill with scripts has those scripts too.
 
 Allow them in your local config, at the top level or on a `github`/`http` entry:
 
 ```jsonc
 {
-  "allow_scripts": ["pdf-forms"],   // true, false (default) or a list of skill IDs, for every registry
+  "allow_scripts": ["pdf-forms"],   // true, false (default) or a list of skill IDs
   "registries": {
     "team": { "type": "github", "owner": "acme", "repo": "skills", "skills_dir": "skills", "ref": "main",
-              "allow_scripts": true }  // this repo's own setting beats the top-level one
+              "allow_scripts": true }  // this registry's own setting beats the top-level one
   }
 }
 ```
 
-An entry's setting applies to every registry from the same repo (`github`: owner/repo, any ref, case-insensitive; `http`: the same `url`), including ones that come from included files. In an included registries file `allow_scripts` is ignored, with the warning `config/untrusted-allow-scripts`: whoever writes a shared file must not decide what code runs on your machine. A change takes effect on the next catalog load, without an update. A `block` entry and critical scan findings come first: a skill they block is reported for them, and an `allow` entry that lifts a scan block does not lift the scripts block.
+- **An entry's setting applies only to that registry, as your local config defines it.** A registry that comes from an included file uses the top-level value, even when it points at the same repo (at another ref, say): a shared file can never borrow an allowance you gave one of your own entries.
+- **The top-level value applies to every registry, included ones too.** `"allow_scripts": true` allows scripts from every registry you include, and a top-level list allows those skill IDs from any registry. A skill from an included registry can share an ID with the one you meant. To allow scripts from one source only, set `allow_scripts` on your own entry for it instead.
+- **In an included registries file `allow_scripts` is ignored,** with the warning `config/untrusted-allow-scripts`: whoever writes a shared file must not decide what code runs on your machine.
+- **A change takes effect on the next catalog load,** without an update.
+- **A `block` entry and critical scan findings come first:** a skill they block is reported for them, and an `allow` entry that lifts a scan block does not lift the scripts block.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
 

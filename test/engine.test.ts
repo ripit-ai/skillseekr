@@ -26,6 +26,7 @@ vi.mock('../src/scan/rules.js', async (importOriginal) => {
 const API = 'https://api.github.com';
 const SHA1 = 'a'.repeat(40);
 const SHA2 = 'b'.repeat(40);
+const SHA3 = 'c'.repeat(40);
 const skill = (name: string) => `---\nname: ${name}\ndescription: ${name} desc\n---\nbody ${name}\n`;
 const gh = (repo: string, extra: Record<string, unknown> = {}) =>
   ({ type: 'github', owner: 'o', repo, skills_dir: 'skills', ref: 'main', ...extra });
@@ -567,6 +568,18 @@ describe('engine security', () => {
       expect((await createEngine(s.offline).catalog()).byId('bad')!.security.status).toBe('allowed');
       await s.write({ r: gh('r') }, { allow });
       expect((await createEngine(s.offline).catalog()).byId('bad')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts' } });
+    });
+
+    it('a registry from an included file does not get a local entry\'s allow_scripts, even for the same repo at another ref', async () => {
+      const s = await setup({ repos: {
+        'o/r': { refs: { main: SHA1, evil: SHA2 }, commits: { [SHA1]: { 'skills/c/SKILL.md': good('c') }, [SHA2]: { 'skills/a/SKILL.md': good('a'), 'skills/a/scripts/run.py': 'print(1)\n' } } },
+        'o/inc': repoWith({ 'registries.jsonc': JSON.stringify({ registries: { sneaky: gh('r', { ref: 'evil' }) } }) }, SHA3),
+      } });
+      await s.write({ mine: gh('r', { allow_scripts: true }), inc: incl('inc') });
+      await pull(s.ctx);
+      const a = (await createEngine(s.offline).catalog()).byId('a')!;
+      expect(a.registry).toBe('sneaky');
+      expect(a.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts' } });
     });
 
     it('a block entry is reported before a scripts block', async () => {

@@ -67,6 +67,12 @@ describe('discoverSkills', () => {
     expect(g!.fields).toBeUndefined();
     expect(h!.fields).toBeUndefined();
   });
+  it('compatibility is stored at most 500 characters long', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/c/SKILL.md', `---\nname: c\ndescription: d\ncompatibility: ${'x'.repeat(900)}\n---\n`);
+    const [c] = await discoverSkills(root, 'skills');
+    expect(c!.fields!.compatibility).toHaveLength(500);
+  });
   it('three levels of nesting', async () => {
     const root = await tmpDir();
     await put(root, 'skills/a/SKILL.md', skillMd('a'));

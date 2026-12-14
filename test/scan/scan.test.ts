@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mkdir, writeFile, symlink, truncate } from 'node:fs/promises';
+import { chmod, mkdir, writeFile, symlink, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { RULES } from '../../src/scan/rules.js';
 import { scanFiles, scanSkillDir, SCRIPT_EXT, SKILL_SCAN_BUDGET } from '../../src/scan/scan.js';
@@ -267,7 +267,8 @@ describe('script files', () => {
       f('tools/run.txt', 'echo hi\n'),
       f('Makefile', 'all:\n\techo hi\n'),
       f('references/guide.md', '# Guide\n'),
-      f('notes', 'plain notes\n'),
+      f('README', 'read me\n'),
+      f('LICENSE', 'terms\n'),
     ]);
     expect(r.scripts).toEqual(['Makefile', 'bin/tool', 'scripts/fill.py', 'tools/run.txt']);
   });
@@ -281,5 +282,38 @@ describe('script files', () => {
     await writeFile(join(dir, 'scripts/big.py'), '');
     await truncate(join(dir, 'scripts/big.py'), 11 * 1024 * 1024);
     expect((await scanSkillDir(dir, ['SKILL.md', 'scripts/big.py'])).scripts).toEqual(['scripts/big.py']);
+  });
+
+  it('fails closed: extensionless files, more script extensions, any-case Makefile/Justfile, executable binaries', () => {
+    const elf = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(16)]);
+    const pe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(16)]);
+    const machO = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.alloc(16)]);
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n'),
+      f('bin/setup', 'echo no shebang\n'),
+      ...['a.bat', 'a.cmd', 'a.php', 'a.lua', 'a.tsx', 'a.mts', 'a.cts', 'a.fish', 'a.ksh', 'a.psm1', 'A.PY'].map((n) => f(`x/${n}`, 'x\n')),
+      f('MAKEFILE', 'all:\n'), f('JUSTFILE', 'x:\n'),
+      { path: 'tool.bin', content: elf }, { path: 'win.dat', content: pe }, { path: 'mac.dat', content: machO },
+      f('notes.txt', 'plain\n'),
+    ]);
+    expect(r.scripts).toEqual(['JUSTFILE', 'MAKEFILE', 'bin/setup', 'mac.dat', 'tool.bin', 'win.dat',
+      'x/A.PY', 'x/a.bat', 'x/a.cmd', 'x/a.cts', 'x/a.fish', 'x/a.ksh', 'x/a.lua', 'x/a.mts', 'x/a.php', 'x/a.psm1', 'x/a.tsx']);
+  });
+  it('scanSkillDir: an oversized file with a #! line, and a file with the executable bit, are scripts', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'big.dat'), '#!/bin/sh\n');
+    await truncate(join(dir, 'big.dat'), 11 * 1024 * 1024);
+    await writeFile(join(dir, 'run.txt'), 'echo hi\n', { mode: 0o755 });
+    await writeFile(join(dir, 'doc.txt'), 'hi\n', { mode: 0o644 });
+    expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat', 'run.txt']);
+  });
+  it.skipIf(process.getuid?.() === 0)('scanSkillDir: a file that cannot be read counts as a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'locked.txt'), 'x');
+    await chmod(join(dir, 'locked.txt'), 0o000);
+    try { expect((await scanSkillDir(dir, ['SKILL.md', 'locked.txt'])).scripts).toEqual(['locked.txt']); }
+    finally { await chmod(join(dir, 'locked.txt'), 0o600); }
   });
 });

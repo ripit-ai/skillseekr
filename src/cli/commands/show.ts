@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 import { blockedReason } from '../../catalog/catalog.js';
 import { optionalFields } from '../../catalog/discover.js';
+import { clean } from '../searchView.js';
 import { findingLine, isJson, loadCatalog, lookupOrThrow, printJson, viaText, type Cli } from '../output.js';
 
 export function registerShow(program: Command, cli: Cli): void {
@@ -27,10 +28,11 @@ export function registerShow(program: Command, cli: Cli): void {
         `registry:    ${s.registry}`, `via:         ${viaText(s.via)}`,
       ];
       const fl = s.fields;
-      if (fl?.license) out.push(`license:     ${fl.license}`);
-      if (fl?.compatibility) out.push(`compatibility: ${fl.compatibility}`);
-      if (fl?.metadata) out.push(`metadata:    ${Object.entries(fl.metadata).map(([k, v]) => `${k}=${v}`).join(', ')}`);
-      if (fl?.allowedTools) out.push(`allowed tools: ${Array.isArray(fl.allowedTools) ? fl.allowedTools.join(' ') : fl.allowedTools}`);
+      // Registry text is untrusted: control characters are dropped before it reaches the terminal.
+      if (fl?.license) out.push(`license:     ${clean(fl.license)}`);
+      if (fl?.compatibility) out.push(`compatibility: ${clean(fl.compatibility)}`);
+      if (fl?.metadata) out.push(`metadata:    ${clean(Object.entries(fl.metadata).map(([k, v]) => `${k}=${v}`).join(', '))}`);
+      if (fl?.allowedTools) out.push(`allowed tools: ${clean(Array.isArray(fl.allowedTools) ? fl.allowedTools.join(' ') : fl.allowedTools)}`);
       if (s.ref) out.push(`ref:         ${s.ref}`);
       if (s.sha) out.push(`sha:         ${s.sha}`);
       for (const o of overrides) out.push(`overrides:   ${o.replaced.registry} (${viaText(o.replaced.via)})`);

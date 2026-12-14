@@ -453,16 +453,19 @@ describe('blocked skills and installed-copy security', () => {
     expect((await updateInstalled(catalogOf(), ctx, { force: false, name: 'b' }))[0]).toMatchObject({ result: 'missing-from-catalog' });
   });
 
-  it('securityOfInstalled: an installed copy with scripts is blocked unless allowed; a removed registry uses the top-level value', async () => {
+  it('securityOfInstalled: an installed copy with scripts is judged by allow_scripts through its marker\'s registry and via', async () => {
     const { src, ctx } = await setup();
     const skill = await mkSkill(src, 'a', { 'SKILL.md': '---\nname: a\n---\nhi', 'scripts/run.py': 'print(1)\n' });
-    await installSkill(skill, 'project', ctx);
+    await installSkill(skill, 'project', ctx); // marker: registry "reg", via ["top", "reg"]
     const i = await installedOf(ctx, 'a');
-    const gone = { name: 'other', via: ['other'], entry: {} } as unknown as ResolvedRegistry; // the copy's registry "reg" is not here
-    const cat = (scripts?: Policy['scripts']) => new Catalog([{ registry: gone, skills: [] }], [], [], false, { sources: [], trust: [], ...(scripts && { scripts }) });
+    const reg = { name: 'reg', via: ['top', 'reg'], entry: {} } as unknown as ResolvedRegistry;
+    const cat = (scripts?: Policy['scripts']) => new Catalog([{ registry: reg, skills: [] }], [], [], false, { sources: [], trust: [], ...(scripts && { scripts }) });
     expect(await securityOfInstalled(i, cat(), ctx)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } });
-    expect((await securityOfInstalled(i, cat({ global: ['a'], repos: [] }), ctx)).status).toBe('clean');
-    expect((await securityOfInstalled(i, cat({ global: false, repos: [{ key: 'gh:o/r', value: true }] }), ctx)).status).toBe('blocked');
+    expect((await securityOfInstalled(i, cat({ global: ['a'], local: [] }), ctx)).status).toBe('clean');
+    // The copy came through an include (via has two entries), so a local entry named "reg" does not apply.
+    expect((await securityOfInstalled(i, cat({ global: false, local: [{ registry: 'reg', value: true }] }), ctx)).status).toBe('blocked');
+    const direct = { ...i, marker: { ...i.marker, via: ['reg'] } };
+    expect((await securityOfInstalled(direct, cat({ global: false, local: [{ registry: 'reg', value: true }] }), ctx)).status).toBe('clean');
   });
 
   it('securityOfInstalled uses the catalog cacheDir: the second scan hits the cache', async () => {

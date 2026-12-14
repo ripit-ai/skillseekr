@@ -334,5 +334,8 @@ describe('toolGrants splitting', () => {
     expect(toolGrants('Bash(git commit:*) mcp__x__y Read')).toEqual(['Bash(git commit:*)', 'mcp__x__y', 'Read']);
     expect(toolGrants('Read, Grep,Bash(git:*)')).toEqual(['Read', 'Grep', 'Bash(git:*)']);
     expect(toolGrants(['Read', 'Bash(git:*)'])).toEqual(['Read', 'Bash(git:*)']);
+    // An unclosed parenthesis must not hide a grant: fall back to splitting on all whitespace.
+    expect(toolGrants('WebFetch( Bash')).toEqual(['WebFetch(', 'Bash']);
+    expect(toolGrants('Read(x Bash Write')).toEqual(['Read(x', 'Bash', 'Write']);
   });
 });

@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { defaultContext, type Ctx } from '../context.js';
 import { createEngine, type Engine } from '../engine.js';
 import { InstallError, installSkill, listInstalled, statusOf } from '../install/installer.js';
-import type { Catalog, SkillRecord } from '../catalog/catalog.js';
+import { blockedReason, type Catalog, type SkillRecord } from '../catalog/catalog.js';
 import { optionalFields } from '../catalog/discover.js';
 import { runUpdate } from '../library/update.js';
 import type { Problem } from '../types.js';
@@ -59,6 +59,8 @@ export function createMcpServer(engine: Engine, ctx: Ctx, opts: { rootsTimeoutMs
       error: 'blocked', id: s.id, ...(by && { blockedBy: by }),
       findings: s.security.findings.filter((f) => f.severity === 'critical').map(({ rule, file, line, message }) => ({ rule, file, line, message })),
       ...(by?.kind === 'deny' && { reason: by.entry.reason }),
+      // A scripts block says why and how to allow it (allow_scripts), not only which files.
+      ...(by?.kind === 'scripts' && { reason: blockedReason(s.security) }),
     });
   }
 

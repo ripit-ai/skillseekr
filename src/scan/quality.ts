@@ -83,7 +83,8 @@ const MAX_BODY_TOKENS = 5000; // estimated as characters / 4
 /** Local link targets on one Markdown line: [text](target) links and backticked skill paths. */
 function lineTargets(line: string): string[] {
   const out: string[] = [];
-  for (const m of line.matchAll(/\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) {
+  // Links only, not images (![alt](x.png)): an image is shown, not followed.
+  for (const m of line.matchAll(/(?<!!)\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) {
     const t = localTarget(m[1]!);
     if (t !== undefined) out.push(t);
   }
@@ -103,7 +104,8 @@ function specFindings(data: Record<string, unknown>, files: Set<string>, skillMd
   if (typeof data.license === 'string') {
     const first = data.license.trim().split(/\s+/)[0] ?? '';
     const path = first.replace(/[.,;:]+$/, '');
-    if (/\/|\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !files.has(posix.normalize(path.replace(/^(\.\/)+/, '')))) {
+    // File-like = ends in a letter extension (LICENSE.txt, docs/terms.md); SPDX ids like Apache-2.0 or MIT/Apache-2.0 don't.
+    if (/\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !files.has(posix.normalize(path.replace(/^(\.\/)+/, '')))) {
       out.push(warn('quality/license-file-missing', 1, `license refers to "${path}", which is not in the skill`));
     }
   }
@@ -122,7 +124,7 @@ function specFindings(data: Record<string, unknown>, files: Set<string>, skillMd
   if ('allowed-tools' in data) {
     const t = data['allowed-tools'];
     if (!(typeof t === 'string' || (Array.isArray(t) && t.every((v) => typeof v === 'string')))) {
-      out.push(warn('quality/allowed-tools-invalid', 1, 'allowed-tools must be a space-separated string of tools'));
+      out.push(warn('quality/allowed-tools-invalid', 1, 'allowed-tools must be a space-separated string of tools, or a list of tool names'));
     }
   }
   const lines = skillMd.split(/\r\n|\r|\n/);
@@ -154,10 +156,17 @@ async function referenceChains(dir: string, skillMd: string, files: Set<string>)
       text = await readFile(join(dir, ...md.split('/')), 'utf8');
     } catch { continue; }
     const lines = text.split(/\r\n|\r|\n/);
-    const hit = lines.findIndex((l) => lineTargets(l).some((t) => {
-      const r = posix.normalize(posix.join(posix.dirname(md), t));
-      return !r.startsWith('../') && files.has(r) && r !== md;
-    }));
+    let fence: string | undefined;
+    const hit = lines.findIndex((l) => {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+      if (fence !== undefined) { if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length) fence = undefined; return false; }
+      if (open) { fence = open[1]; return false; }
+      return lineTargets(l).some((t) => {
+        const r = posix.normalize(posix.join(posix.dirname(md), t));
+        // A link back to SKILL.md or to itself is navigation, not a deeper reference.
+        return !r.startsWith('../') && files.has(r) && r !== md && r !== 'SKILL.md';
+      });
+    });
     if (hit >= 0) {
       out.push({ rule: 'quality/reference-chain', severity: 'warning', file: md, line: hit + 1, message: `${md} links on to another file; the spec recommends keeping references one level deep from SKILL.md` });
     }

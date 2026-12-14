@@ -100,6 +100,18 @@ describe('validatePath', () => {
     expect(r.filter((p) => p.level === 'error')).toEqual([]);
   });
 
+  it('validate on a skills root (no SKILL.md, skills below) checks the skills and reports no missing SKILL.md', async () => {
+    const e = await env();
+    const root = join(e.dir, 'root');
+    await mkdir(join(root, 'a'), { recursive: true });
+    await writeFile(join(root, 'a/SKILL.md'), '---\nname: a\ndescription: Skill a. Use when testing validation of a skills root.\n---\n');
+    const r = (await validatePath(root, e.ctx)).problems;
+    expect(r.map((p) => p.code)).not.toContain('skill/no-skill-md');
+    const empty = join(e.dir, 'empty');
+    await mkdir(empty);
+    expect((await validatePath(empty, e.ctx)).problems.map((p) => p.code)).toContain('skill/no-skill-md');
+  });
+
   it('validating a registries file with a reachable include creates nothing under the home or cache dirs', async () => {
     const e = await env();
     const home = join(e.dir, 'home');

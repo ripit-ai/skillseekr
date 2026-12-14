@@ -326,6 +326,8 @@ function splitTools(s: string): string[] {
     if (ch === ',' || (depth === 0 && /\s/.test(ch))) { out.push(cur); cur = ''; } else cur += ch;
   }
   out.push(cur);
+  // Unbalanced: a "(" that never closes would swallow every tool after it, so split on all whitespace instead.
+  if (depth > 0) return s.split(/,|\s+/);
   return out;
 }
 

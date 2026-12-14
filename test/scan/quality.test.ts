@@ -176,7 +176,6 @@ describe('Agent Skills spec rules (warnings)', () => {
     expect(rules(await spec({ front: 'license: LICENSE.txt\n', files: { 'LICENSE.txt': 'terms' } }))).not.toContain('quality/license-file-missing');
     expect(rules(await spec({ front: 'license: MIT\n' }))).not.toContain('quality/license-file-missing');
     expect(rules(await spec({ front: 'license: GPL-3.0-only\n' }))).not.toContain('quality/license-file-missing');
-    expect(rules(await spec({ front: 'license: docs/TERMS\n' }))).toContain('quality/license-file-missing');
     expect(rules(await spec({ front: 'license: https://example.com/l.txt\n' }))).not.toContain('quality/license-file-missing');
   });
 
@@ -221,5 +220,20 @@ describe('Agent Skills spec rules (warnings)', () => {
     expect(f.find((x) => x.rule === 'quality/http-missing-files')!.line).toBe(5);
     expect(rules(await spec({ http: true }))).not.toContain('quality/http-missing-files');
     expect(rules(await spec({ body: 'See [ref](references/a.md).\n' }))).toContain('quality/broken-reference');
+  });
+
+  it('reference-chain ignores links back to SKILL.md, images, and links inside code fences', async () => {
+    const body = 'See [guide](references/guide.md).\n';
+    const guide = '# Guide\n\nBack to [the skill](../SKILL.md).\n\n![diagram](diagram.png)\n\n```md\n[x](detail.md)\n```\n';
+    const f = await spec({ body, files: { 'references/guide.md': guide, 'references/diagram.png': 'png', 'references/detail.md': 'x' } });
+    expect(rules(f)).not.toContain('quality/reference-chain');
+  });
+  it('license-file-missing ignores a dual licence like MIT/Apache-2.0', async () => {
+    expect(rules(await spec({ front: 'license: MIT/Apache-2.0\n' }))).not.toContain('quality/license-file-missing');
+    expect(rules(await spec({ front: 'license: docs/TERMS.md\n' }))).toContain('quality/license-file-missing');
+  });
+  it('the allowed-tools-invalid message names both accepted forms', async () => {
+    const f = await spec({ front: 'allowed-tools: 5\n' });
+    expect(f.find((x) => x.rule === 'quality/allowed-tools-invalid')!.message).toContain('list');
   });
 });

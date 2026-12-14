@@ -1,28 +1,35 @@
-import type { AllowScripts, Config, SourceEntry } from '../types.js';
+import type { AllowScripts, Config } from '../types.js';
 
-/** allow_scripts as the local config sets it: a default for every registry, and overrides per repo. */
-export interface ScriptsPolicy { global: AllowScripts; repos: Array<{ key: string; value: AllowScripts }> }
+/**
+ * allow_scripts as the local config sets it: a default for every registry, and the value set on the local config's
+ * own registry entries, by registry name.
+ */
+export interface ScriptsPolicy { global: AllowScripts; local: Array<{ registry: string; value: AllowScripts }> }
 
-/** The repo a source comes from: `gh:<owner>/<repo>` (lowercase, any ref) or `http:<url>`. */
-export function repoKey(e: SourceEntry): string {
-  return e.type === 'github' ? `gh:${e.owner.toLowerCase()}/${e.repo.toLowerCase()}` : `http:${e.url}`;
-}
+/** Where a skill came from: its registry's name and the chain of entries down to it (`via`, local config first). */
+export interface ScriptsSource { registry: string; via: string[] }
 
 /** Built from the local config's own entries only (included files never set allow_scripts). Default: false. */
 export function scriptsPolicy(config: Pick<Config, 'registries' | 'allowScripts'>): ScriptsPolicy {
-  const repos: ScriptsPolicy['repos'] = [];
-  for (const [, e] of config.registries) {
-    if ((e.type === 'github' || e.type === 'http') && e.allow_scripts !== undefined) repos.push({ key: repoKey(e), value: e.allow_scripts });
+  const local: ScriptsPolicy['local'] = [];
+  for (const [name, e] of config.registries) {
+    if ((e.type === 'github' || e.type === 'http') && e.allow_scripts !== undefined) local.push({ registry: name, value: e.allow_scripts });
   }
-  return { global: config.allowScripts ?? false, repos };
+  return { global: config.allowScripts ?? false, local };
 }
 
-/** Whether skill `id` from `entry` may load although it has scripts. A repo's own setting beats the top-level one. */
-export function scriptsAllowed(p: ScriptsPolicy, entry: SourceEntry | undefined, id: string): boolean {
-  const key = entry ? repoKey(entry) : undefined;
-  const value = (key !== undefined ? p.repos.find((r) => r.key === key)?.value : undefined) ?? p.global;
+/**
+ * Whether skill `id` may load although it has scripts. An entry's own setting applies only to that registry as the
+ * local config defines it (`via` is just its name): a registry from an included file, even one for the same repo,
+ * uses the top-level value, so a shared file can never borrow an allowance.
+ */
+export function scriptsAllowed(p: ScriptsPolicy, source: ScriptsSource | undefined, id: string): boolean {
+  const own = source !== undefined && source.via.length === 1 && source.via[0] === source.registry
+    ? p.local.find((l) => l.registry === source.registry)?.value
+    : undefined;
+  const value = own ?? p.global;
   return Array.isArray(value) ? value.includes(id) : value;
 }
 
 /** Nothing allowed: the default. */
-export const NO_SCRIPTS: ScriptsPolicy = Object.freeze({ global: false, repos: Object.freeze([]) as unknown as ScriptsPolicy['repos'] });
+export const NO_SCRIPTS: ScriptsPolicy = Object.freeze({ global: false, local: Object.freeze([]) as unknown as ScriptsPolicy['local'] });

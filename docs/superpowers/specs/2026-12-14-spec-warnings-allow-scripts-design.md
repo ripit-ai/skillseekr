@@ -69,8 +69,9 @@ Also:
   any registry.
 - On a `github` or `http` registry entry: same type; overrides the top-level value for that repo. A list allows those
   skill ids within that repo.
-- Matching by repo: a skill from a `github` registry uses the `allow_scripts` of a local-config `github` entry with the
-  same owner/repo (case-insensitive, any ref), else the top-level value. `http`: an entry with the same `url`.
+- Matching (changed after review): an entry's value applies only to that registry as the local config defines it
+  (its `via` is just its own name). A registry from an included file uses the top-level value, even for the same
+  repo, because matching by repo let an included file borrow an allowance by naming the repo at another ref.
 - In an included registries file, `allow_scripts` (top-level or on an entry) is ignored, with a warning
   `config/untrusted-allow-scripts` naming the file and saying to set it in the local config.
 - Wrong type: `config/invalid-entry` error like any schema error (the entry is skipped, as today).

@@ -100,9 +100,12 @@ export async function validatePath(p: string, ctx: Ctx): Promise<{ problems: Pro
     return { problems: [err('validate/not-found', `${p} does not exist`)] };
   }
   if (isDir) {
-    const problems = await validateSkillDir(p);
+    const nested = await discoverSkills(p, '');
+    const isSkill = await stat(join(p, 'SKILL.md')).then((x) => x.isFile(), () => false);
+    // A skills root (no SKILL.md, skills below it) is not itself a skill: only the skills are checked.
+    const problems = isSkill || nested.length === 0 ? await validateSkillDir(p) : [];
     // Skills nested in the folder are skills too: validate each, naming it in its messages.
-    for (const n of await discoverSkills(p, '')) {
+    for (const n of nested) {
       problems.push(...(await validateSkillDir(n.dir)).map((x) => ({ ...x, message: `[${n.id}] ${x.message}` })));
     }
     return { problems };

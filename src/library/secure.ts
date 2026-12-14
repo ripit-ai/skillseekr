@@ -4,7 +4,7 @@ import type { CatalogSkill } from '../catalog/catalog.js';
 import type { DiscoveredSkill } from '../catalog/discover.js';
 import { scanCacheDir } from '../paths.js';
 import { evaluate, sameOrNested } from '../policy/evaluate.js';
-import { scriptsPolicy } from '../policy/scripts.js';
+import { scriptsPolicy, type ScriptsSource } from '../policy/scripts.js';
 import type { Policy } from '../policy/types.js';
 import { cachedScan } from '../scan/cache.js';
 import { qualityFindings, readSkillMd } from '../scan/quality.js';
@@ -55,7 +55,7 @@ export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' 
  * Skills are checked one at a time.
  */
 export async function secureSkills(
-  skills: DiscoveredSkill[], entry: SourceEntry, policy: Policy, cacheDir: string, deps: SecureDeps = {},
+  skills: DiscoveredSkill[], entry: SourceEntry, policy: Policy, cacheDir: string, deps: SecureDeps = {}, source?: ScriptsSource,
 ): Promise<CatalogSkill[]> {
   const scan = deps.scan ?? scanSkillDir;
   const keys = entry.type === 'github'
@@ -84,8 +84,10 @@ export async function secureSkills(
     } catch (e) {
       // Fail closed for this skill only; its siblings and the registry still load. Not cached, so it is retried.
       findings.push({ rule: UNSCANNABLE_RULE, severity: 'critical', file: 'SKILL.md', line: 1, message: `scan failed: ${msg(e)}` });
+      // Unknown content may hold scripts: allow_scripts must allow it too, even if an allow entry lifts the finding.
+      scripts = ['(could not be scanned)'];
     }
-    out.push({ ...s, security: evaluate({ ...s, entry }, findings, policy, scripts), quality });
+    out.push({ ...s, security: evaluate({ ...s, ...(source && { source }) }, findings, policy, scripts), quality });
   }
   // A skill's folder ships the skills nested in it: a block entry on one (an id block already does this in evaluate;
   // a content_hash block needs it here) blocks the skills nested in it and the skills that contain it.
@@ -116,7 +118,7 @@ export async function securedCatalog(
   const cacheDir = scanCacheDir(ctx);
   const skills: CatalogSkill[][] = [];
   for (const s of m.sources) {
-    skills.push(await secureSkills(s.skills.map((k) => ({ ...k, dir: join(libDir, k.dir) })), s.entry, policy, cacheDir, deps));
+    skills.push(await secureSkills(s.skills.map((k) => ({ ...k, dir: join(libDir, k.dir) })), s.entry, policy, cacheDir, deps, { registry: s.name, via: s.via }));
   }
   return { ...catalogFromManifest(libDir, m, all, { skills, policy, cacheDir }), policy, problems: all };
 }
