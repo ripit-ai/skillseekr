@@ -54,17 +54,17 @@ it('three levels of nesting', async () => {
   await put(root, 'skills/a/b/c/SKILL.md', skillMd('c'));
   expect(await ids(root, 'skills')).toEqual(['a', 'a/b', 'a/b/c']);
 });
-it('an unreadable nested SKILL.md does not drop the parent', async () => {
+it.skipIf(process.getuid?.() === 0)('an unreadable nested SKILL.md does not drop the parent', async () => {
   const root = await tmpDir();
   await put(root, 'skills/a/SKILL.md', skillMd('a'));
   await put(root, 'skills/a/b/SKILL.md', skillMd('b'));
   await chmod(join(root, 'skills/a/b/SKILL.md'), 0o000);
-  onTestFinished(() => chmod(join(root, 'skills/a/b/SKILL.md'), 0o600));
-  expect(await ids(root, 'skills')).toContain('a');
+  try { expect(await ids(root, 'skills')).toEqual(['a']); }
+  finally { await chmod(join(root, 'skills/a/b/SKILL.md'), 0o600); }
 });
 ```
 
-Plus in `test/catalog/catalog.test.ts` (use the file's existing way of building a `Catalog`): a parent `outer` and a nested `outer/x/outer`, both named `outer` → `lookup('outer')` is `{ kind: 'ambiguous', ids: ['outer', 'outer/x/outer'] }`. If the root user can read mode-000 files (CI as root), skip the unreadable test the way existing chmod tests in this file do.
+Plus in `test/catalog/catalog.test.ts` (use the file's existing way of building a `Catalog`): a parent `outer` and a nested `outer/x/outer`, both named `outer` → `lookup('outer')` is `{ kind: 'ambiguous', ids: ['outer', 'outer/x/outer'] }`.
 
 - [ ] **Step 2: Run them and check they fail**
 
