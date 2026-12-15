@@ -89,7 +89,8 @@ export async function resolve(config: Config, loader: IncludeLoader): Promise<Re
   };
 
   const walk = async (registries: Array<[string, RegistryEntry]>, lvl: Level): Promise<void> => {
-    for (const [name, entry] of registries) {
+    for (const [name, listed] of registries) {
+      let entry: RegistryEntry = listed;
       const via = [...lvl.via, name];
       const at = (p: Omit<Problem, 'registry' | 'via' | 'file'>): Problem => ({ ...p, registry: name, via, file: lvl.file });
 
@@ -100,6 +101,16 @@ export async function resolve(config: Config, loader: IncludeLoader): Promise<Re
           message: `registry "${name}" (via ${via.join(' → ')}) uses ${entry.auth.type} auth, which is only allowed in the local config; included registries files may only use gh_cli or no auth. Skipped.`,
         }));
         continue;
+      }
+
+      // Only the local config decides how much may be downloaded: an included file's limit is dropped.
+      if (!lvl.trusted && entry.type === 'github' && entry.max_download_mb !== undefined) {
+        problems.push(at({
+          level: 'warning', code: 'config/untrusted-download-limit',
+          message: `registry "${name}" (via ${via.join(' → ')}) sets max_download_mb, which is only honoured in the local config; the default limit is used. To raise it, add this repo to your local config with max_download_mb.`,
+        }));
+        const { max_download_mb: _dropped, ...rest } = entry;
+        entry = rest;
       }
 
       if (!isInclude(entry)) {

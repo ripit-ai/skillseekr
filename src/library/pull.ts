@@ -117,6 +117,17 @@ async function pullLocked(
   const problems: Problem[] = [...res.problems];
   const attach = (p: Problem, reg: ResolvedRegistry): Problem => ({ ...p, registry: reg.name, via: reg.via });
 
+  /**
+   * The download limit for a repo folder comes from the local config only: the largest max_download_mb of any local
+   * github entry for the same owner/repo/ref, whatever its name or position (an included entry may win the name).
+   */
+  const localLimit = (folder: string): number | undefined => {
+    const mbs = config.registries.flatMap(([, e]) =>
+      e.type === 'github' && e.max_download_mb !== undefined && !invalidRepo(e) && githubFolder(e.owner, e.repo, e.ref) === folder
+        ? [e.max_download_mb] : []);
+    return mbs.length ? Math.max(...mbs) : undefined;
+  };
+
   // ---- stage sources (one folder per owner/repo/ref or url/skill_name) and discover ----
   const invalid = new Map<string, Problem>();
   const groups = new Map<string, Group>();
@@ -142,10 +153,15 @@ async function pullLocked(
     const fetcher = g.regs.find((r) => r.trusted) ?? g.regs[0]!;
     const e = fetcher.entry;
     const known = badPrev.has(g.folder) ? undefined : prev?.sources.find((s) => s.folder === g.folder);
+    const maxDownloadMb = localLimit(g.folder);
     const dir = join(staging, `s${i}`);
     let out: { kind: 'staged' | 'kept'; sha?: string; etag?: string; stagedDir?: string; base: string };
     if (e.type === 'github') {
-      const r = await fetchGithubTree(e, { trusted: fetcher.trusted, ...(known?.sha ? { knownSha: known.sha } : {}) }, dir, ctx);
+      const r = await fetchGithubTree(e, {
+        trusted: fetcher.trusted,
+        ...(known?.sha ? { knownSha: known.sha } : {}),
+        ...(maxDownloadMb !== undefined ? { maxDownloadMb } : {}),
+      }, dir, ctx);
       if ('error' in r) return { kind: 'failed', error: r.error.code === 'source/write-failed' ? { ...r.error, code: 'library/write-failed' } : r.error };
       g.warnings.push(...r.problems.map((p) => attach(p, fetcher)));
       out = r.unchanged ? { kind: 'kept', sha: r.sha, base: join(libDir, g.folder) } : { kind: 'staged', sha: r.sha, stagedDir: dir, base: dir };

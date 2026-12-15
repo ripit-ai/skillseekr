@@ -68,6 +68,16 @@ describe('validatePath', () => {
     expect(e.read).not.toContain('TOP_SECRET');
   });
 
+  it('validate on a registries file warns that max_download_mb is ignored when the file is included', async () => {
+    const e = await env();
+    const reg = join(e.dir, 'registries.jsonc');
+    await writeFile(reg, JSON.stringify({ registries: {
+      big: { type: 'github', owner: 'o', repo: 'big', skills_dir: 'skills', ref: 'main', max_download_mb: 200 },
+    } }));
+    const r = (await validatePath(reg, e.ctx)).problems;
+    expect(r.filter((x) => x.code === 'config/untrusted-download-limit').map((x) => [x.level, x.registry])).toEqual([['warning', 'big']]);
+  });
+
   it('reports a missing path and an unsupported file type', async () => {
     const e = await env();
     expect((await validatePath(join(e.dir, 'nope'), e.ctx)).problems[0]).toMatchObject({ level: 'error', code: 'validate/not-found' });

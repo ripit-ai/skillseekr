@@ -88,7 +88,7 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
 | `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth`, `allow_scripts` | A single skill. Only `SKILL.md` is fetched, so it can't carry scripts, references or assets (`quality/http-missing-files`) |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
@@ -130,6 +130,15 @@ Allow them in your local config, at the top level or on a `github`/`http` entry:
 - **A `block` entry and critical scan findings come first:** a skill they block is reported for them, and an `allow` entry that lifts a scan block does not lift the scripts block.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
+
+A `github` registry is downloaded as one tarball of the whole repo at its ref, capped at 100 MB (500 MB unpacked). For a bigger repo, set `max_download_mb` (a whole number from 1 to 2048) on its entry; the unpacked cap becomes 5× that. Like `policy`, it only counts in your local config: an included file that sets it gets a `config/untrusted-download-limit` warning and the default cap. To raise the cap for a registry that comes from an included file, add the same repo (same `owner`, `repo` and `ref`) to your local config with `max_download_mb`, under any name and anywhere in the file; if several local entries name the repo, the largest value is used:
+
+```jsonc
+"awesome-copilot": {
+  "type": "github", "owner": "github", "repo": "awesome-copilot", "skills_dir": "skills", "ref": "main",
+  "max_download_mb": 200
+}
+```
 
 ### Auth
 

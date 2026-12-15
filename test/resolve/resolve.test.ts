@@ -108,6 +108,32 @@ describe('resolve', () => {
     expect(github.calls.some((c) => c.includes('/o/d6/'))).toBe(false);
   });
 
+  it('an included github entry with max_download_mb loads without it, with config/untrusted-download-limit', async () => {
+    const { config, ctx } = await setup({
+      local: { A: ghInclude('a') },
+      repos: { 'o/a': repoWith({ big: gh('big', { max_download_mb: 500 }), small: gh('small', { max_download_mb: 1 }) }) },
+    });
+    const r = await resolve(config, onlineIncludeLoader(ctx));
+    expect(r.registries.map((x) => x.name)).toEqual(['big', 'small']);
+    expect(r.registries.every((x) => !('max_download_mb' in x.entry))).toBe(true);
+    const w = r.problems.filter((p) => p.code === 'config/untrusted-download-limit');
+    expect(w.map((p) => [p.level, p.registry, p.via])).toEqual([['warning', 'big', ['A', 'big']], ['warning', 'small', ['A', 'small']]]);
+    expect(w[0]!.message).toContain('max_download_mb');
+    expect(w[0]!.message).toContain('local config');
+    expect(r.problems).toHaveLength(2);
+  });
+
+  it('a local github entry keeps max_download_mb and wins over an included entry of the same name', async () => {
+    const { config, ctx } = await setup({
+      local: { A: ghInclude('a'), r: gh('r', { max_download_mb: 300 }) },
+      repos: { 'o/a': repoWith({ r: gh('r', { max_download_mb: 5 }) }) },
+    });
+    const res = await resolve(config, onlineIncludeLoader(ctx));
+    const r = res.registries.find((x) => x.name === 'r')!;
+    expect(r.trusted).toBe(true);
+    expect(r.entry).toMatchObject({ max_download_mb: 300 });
+  });
+
   it('included entry with github_token is skipped with auth/untrusted-env-auth and its env var never read', async () => {
     const reads: string[] = [];
     const env = new Proxy({} as Record<string, string | undefined>, {
