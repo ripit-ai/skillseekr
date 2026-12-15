@@ -4,6 +4,16 @@ import { parseFrontmatter } from './frontmatter.js';
 import { contentHash } from './hash.js';
 import { MAX_FILE_BYTES } from './limits.js';
 
+const MAX_COMPATIBILITY = 500;
+
+/** Optional Agent Skills frontmatter fields, kept only when they have the spec's type. */
+export interface SkillFields {
+  license?: string;
+  compatibility?: string;
+  metadata?: Record<string, string>;
+  allowedTools?: string | string[];
+}
+
 export interface DiscoveredSkill {
   id: string;
   name: string;
@@ -12,11 +22,37 @@ export interface DiscoveredSkill {
   files: string[];
   contentHash: string;
   warnings: string[];
+  fields?: SkillFields;
+}
+
+/** The fields as top-level JSON keys (`license`, `compatibility`, `metadata`, `allowedTools`), only those present. */
+export const optionalFields = (f: SkillFields | undefined): SkillFields => ({ ...f });
+
+/** The optional spec fields of parsed frontmatter, or undefined when none is present with a usable type. */
+export function skillFields(data: Record<string, unknown>): SkillFields | undefined {
+  const f: SkillFields = {};
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
+  const license = str(data.license);
+  if (license !== undefined) f.license = license;
+  const compatibility = str(data.compatibility);
+  if (compatibility !== undefined) f.compatibility = compatibility.slice(0, MAX_COMPATIBILITY); // spec limit; longer is a warning
+  const m = data.metadata;
+  if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.values(m).every((v) => typeof v === 'string')) {
+    f.metadata = Object.fromEntries(Object.entries(m as Record<string, string>));
+  }
+  const t = data['allowed-tools'];
+  if (typeof t === 'string' && t.trim() !== '') f.allowedTools = t;
+  else if (Array.isArray(t) && t.length > 0 && t.every((v) => typeof v === 'string')) f.allowedTools = [...t] as string[];
+  return Object.keys(f).length > 0 ? f : undefined;
 }
 
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Finds skills under treeRoot/skillsDir. Never follows symlinks; never throws for bad input. */
+/**
+ * Finds skills under treeRoot/skillsDir: every folder below it that directly holds SKILL.md, at any depth,
+ * including folders inside another skill (the outer skill's files still include them).
+ * Never follows symlinks; never throws for bad input.
+ */
 export async function discoverSkills(treeRoot: string, skillsDir: string): Promise<DiscoveredSkill[]> {
   const norm = skillsDir.replace(/\\/g, '/');
   // Leading/trailing slashes are stripped (the path stays under treeRoot); drive-letter paths are refused.
@@ -50,7 +86,7 @@ export async function discoverSkills(treeRoot: string, skillsDir: string): Promi
       } catch {
         // unreadable SKILL.md or file vanished mid-walk: skip this skill
       }
-      return; // prune: shallowest wins
+      // keep walking: a skill folder may hold more skills, each indexed by its own path
     }
     for (const e of entries) {
       if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name);
@@ -88,6 +124,7 @@ async function build(dir: string, id: string): Promise<DiscoveredSkill> {
     if (typeof fm.data.description === 'string' && fm.data.description.trim() !== '') description = fm.data.description;
     else warnings.push('missing description in frontmatter');
   }
+  const fields = fm.ok ? skillFields(fm.data) : undefined;
   const { hash, files } = await contentHash(dir);
-  return { id, name, description, dir, files, contentHash: hash, warnings };
+  return { id, name, description, dir, files, contentHash: hash, warnings, ...(fields && { fields }) };
 }

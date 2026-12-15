@@ -80,6 +80,7 @@ export function renderBlocks(hits: SearchHit[], opts: ViewOpts): string[] {
       where: via.length === 1 && via[0] === registry ? registry : via.join(' → '),
       status: statusText(h),
       desc: clean(h.description),
+      needs: h.compatibility !== undefined ? [`needs: ${clean(h.compatibility)}`] : [],
       overrides: h.overrode.map((o) => `overrides ${clean(o.registry)} (via ${o.via.map(clean).join(' → ')})`),
     };
   });
@@ -91,6 +92,7 @@ export function renderBlocks(hits: SearchHit[], opts: ViewOpts): string[] {
       + `${r.where.padEnd(whereW)}  ${sgr(opts.color, r.status.code, 39)(r.status.text)}`;
     const body = [
       ...descriptionLines(r.desc, opts.columns),
+      ...r.needs,
       ...r.overrides,
     ].map((l) => `${INDENT}${l}\n`).join('');
     return `${head}\n${body}${INDENT}${dim(`→ ${r.install}`)}\n\n`;

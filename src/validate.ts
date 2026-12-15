@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { parseFrontmatter } from './catalog/frontmatter.js';
 import { contentHash } from './catalog/hash.js';
+import { discoverSkills } from './catalog/discover.js';
 import { qualityFindings, readSkillMd } from './scan/quality.js';
 import { scanSkillDir } from './scan/scan.js';
 import { emptyPolicyBlock } from './policy/types.js';
@@ -98,7 +99,17 @@ export async function validatePath(p: string, ctx: Ctx): Promise<{ problems: Pro
   } catch {
     return { problems: [err('validate/not-found', `${p} does not exist`)] };
   }
-  if (isDir) return { problems: await validateSkillDir(p) };
+  if (isDir) {
+    const nested = await discoverSkills(p, '');
+    const isSkill = await stat(join(p, 'SKILL.md')).then((x) => x.isFile(), () => false);
+    // A skills root (no SKILL.md, skills below it) is not itself a skill: only the skills are checked.
+    const problems = isSkill || nested.length === 0 ? await validateSkillDir(p) : [];
+    // Skills nested in the folder are skills too: validate each, naming it in its messages.
+    for (const n of nested) {
+      problems.push(...(await validateSkillDir(n.dir)).map((x) => ({ ...x, message: `[${n.id}] ${x.message}` })));
+    }
+    return { problems };
+  }
   const ext = extname(p).toLowerCase();
   if (ext === '.json' || ext === '.jsonc') return { problems: await validateRegistriesFile(p, ctx) };
   return { problems: [err('validate/unsupported', `${p}: expected a skill folder or a registries .json/.jsonc file`, p)] };

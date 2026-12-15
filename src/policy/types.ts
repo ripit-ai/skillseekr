@@ -1,3 +1,4 @@
+import type { ScriptsPolicy } from './scripts.js';
 export interface AllowEntry { content_hash: string; rules: string[]; reason: string; added: string }
 export type BlockEntry =
   | { id: string; reason: string; added: string }
@@ -10,6 +11,8 @@ export type PolicySource =
 export interface Policy {
   sources: Array<{ source: PolicySource; allow: Record<string, AllowEntry>; block: BlockEntry[] }>;
   trust: TrustEntry[];
+  /** allow_scripts from the local config; absent = nothing allowed (the default). */
+  scripts?: ScriptsPolicy;
 }
 export const EMPTY_POLICY: Policy = { sources: [], trust: [] };
 

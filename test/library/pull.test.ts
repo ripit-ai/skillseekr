@@ -81,6 +81,17 @@ describe('pullLibrary', () => {
     expect((await readdir(s.lib)).sort()).toEqual(['.skillseekr-library', 'github', 'manifest.json']);
   });
 
+  it('a skill nested inside another skill is pulled and found by id', async () => {
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': skill('a'), 'skills/a/sub/b/SKILL.md': skill('b') }) } });
+    await s.write({ r: gh('r') });
+    const r = await pull(s.ctx);
+    expect(r.changes.map((c) => c.id)).toEqual(['a', 'a/sub/b']);
+    const { catalog } = catalogFromManifest(s.lib, r.manifest!);
+    expect(catalog.byId('a/sub/b')!.name).toBe('b');
+    expect(catalog.byId('a')!.files).toContain('sub/b/SKILL.md');
+    expect(await readFile(join(s.lib, 'github/o/r@main/skills/a/sub/b/SKILL.md'), 'utf8')).toBe(skill('b'));
+  });
+
   it('an unchanged SHA downloads no tarball and reports no changes', async () => {
     const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': skill('a') }) } });
     await s.write({ r: gh('r') });

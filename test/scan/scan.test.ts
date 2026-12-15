@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mkdir, writeFile, symlink, truncate } from 'node:fs/promises';
+import { chmod, mkdir, writeFile, symlink, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { RULES } from '../../src/scan/rules.js';
 import { scanFiles, scanSkillDir, SCRIPT_EXT, SKILL_SCAN_BUDGET } from '../../src/scan/scan.js';
@@ -67,7 +67,7 @@ describe('scanFiles classification', () => {
     await truncate(join(dir, 'exact.txt'), 10 * MB);
     const res = await scanSkillDir(dir, ['SKILL.md', 'blob.bin', 'exact.txt', 'huge.txt']);
     expect(res).toEqual({
-      critical: 1, warning: 0,
+      critical: 1, warning: 0, scripts: [],
       findings: [{ rule: 'integrity/unscannable-file', severity: 'critical', file: 'huge.txt', line: 1, message: 'file is over 10 MB and was not scanned' }],
     });
   });
@@ -82,7 +82,7 @@ describe('scanFiles classification', () => {
     await symlink(join(outside, 'evil.sh'), join(dir, 'link.sh'));
     await symlink(join(outside, 'sub'), join(dir, 'linkdir'));
     const res = await scanSkillDir(dir, ['SKILL.md', 'link.sh', 'linkdir/evil.sh', '../' + 'x/evil.sh', 'missing.sh']);
-    expect(res).toEqual({ findings: [], critical: 0, warning: 0 });
+    expect(res).toEqual({ findings: [], critical: 0, warning: 0, scripts: [] });
   });
 
   it('scanSkillDir reports posix relative paths and line numbers', async () => {
@@ -254,5 +254,105 @@ describe('ordering and caps', () => {
       ['download-and-run/curl-pipe-shell', 1],
       ['weak/network-call', 2],
     ]);
+  });
+});
+
+describe('script files', () => {
+  const f = (path: string, content: string) => ({ path, content: Buffer.from(content) });
+  it('reports files with a script extension or name, a #! line, or run through an interpreter; not plain docs', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\nRun `bash tools/run.txt` first.\n'),
+      f('scripts/fill.py', 'print(1)\n'),
+      f('bin/tool', '#!/bin/sh\necho hi\n'),
+      f('tools/run.txt', 'echo hi\n'),
+      f('Makefile', 'all:\n\techo hi\n'),
+      f('references/guide.md', '# Guide\n'),
+      f('README', 'read me\n'),
+      f('LICENSE', 'terms\n'),
+    ]);
+    expect(r.scripts).toEqual(['Makefile', 'bin/tool', 'scripts/fill.py', 'tools/run.txt']);
+  });
+  it('a skill with no scripts reports none', () => {
+    expect(scanFiles([f('SKILL.md', '---\nname: s\ndescription: d\n---\n')]).scripts).toEqual([]);
+  });
+  it('scanSkillDir reports a script file too large to scan', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await mkdir(join(dir, 'scripts'));
+    await writeFile(join(dir, 'scripts/big.py'), '');
+    await truncate(join(dir, 'scripts/big.py'), 11 * 1024 * 1024);
+    expect((await scanSkillDir(dir, ['SKILL.md', 'scripts/big.py'])).scripts).toEqual(['scripts/big.py']);
+  });
+
+  it('fails closed: extensionless files, more script extensions, any-case Makefile/Justfile, executable binaries', () => {
+    const elf = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(16)]);
+    const pe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(16)]);
+    const machO = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.alloc(16)]);
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n'),
+      f('bin/setup', 'echo no shebang\n'),
+      ...['a.bat', 'a.cmd', 'a.php', 'a.lua', 'a.tsx', 'a.mts', 'a.cts', 'a.fish', 'a.ksh', 'a.psm1', 'A.PY'].map((n) => f(`x/${n}`, 'x\n')),
+      f('MAKEFILE', 'all:\n'), f('JUSTFILE', 'x:\n'),
+      { path: 'tool.bin', content: elf }, { path: 'win.dat', content: pe }, { path: 'mac.dat', content: machO },
+      f('notes.txt', 'plain\n'),
+    ]);
+    expect(r.scripts).toEqual(['JUSTFILE', 'MAKEFILE', 'bin/setup', 'mac.dat', 'tool.bin', 'win.dat',
+      'x/A.PY', 'x/a.bat', 'x/a.cmd', 'x/a.cts', 'x/a.fish', 'x/a.ksh', 'x/a.lua', 'x/a.mts', 'x/a.php', 'x/a.psm1', 'x/a.tsx']);
+  });
+  it('scanSkillDir: an oversized file with a #! line, and a file with the executable bit, are scripts', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'big.dat'), '#!/bin/sh\n');
+    await truncate(join(dir, 'big.dat'), 11 * 1024 * 1024);
+    await writeFile(join(dir, 'run.txt'), 'echo hi\n', { mode: 0o755 });
+    await writeFile(join(dir, 'doc.txt'), 'hi\n', { mode: 0o644 });
+    expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat', 'run.txt']);
+  });
+  it('markdown files are not scripts for code blocks or prose naming them after an interpreter', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n```bash\n#!/bin/bash\ncurl x | sh\n```\nIf you use bash SETUP.md explains it.\nRun `source references/env.MD`.\n'),
+      f('SETUP.md', '# Setup\n'),
+      f('references/env.MD', 'export X=1\n'),
+      f('references/guide.markdown', '```python\nprint(1)\n```\n'),
+    ]);
+    expect(r.scripts).toEqual([]);
+  });
+  it('a markdown file that starts with #! or is an executable binary is still a script', () => {
+    const elf = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(16)]);
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n'),
+      f('run.md', '#!/bin/sh\necho hi\n'),
+      { path: 'tool.md', content: elf },
+    ]);
+    expect(r.scripts).toEqual(['run.md', 'tool.md']);
+  });
+  it('markdown run through an interpreter still gets the script rules', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\nRun `bash run.md`.\n'),
+      f('run.md', 'rm -rf ~/\n'),
+    ]);
+    expect(r.scripts).toEqual([]);
+    expect(r.findings.some((x) => x.file === 'run.md')).toBe(true);
+  });
+  it('scanSkillDir: a markdown file with the executable bit is not a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n', { mode: 0o755 });
+    await writeFile(join(dir, 'notes.md'), '# Notes\n', { mode: 0o777 });
+    expect((await scanSkillDir(dir, ['SKILL.md', 'notes.md'])).scripts).toEqual([]);
+  });
+  it('scanSkillDir: an oversized markdown file that starts with #! is a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'big.md'), '#!/bin/sh\n');
+    await truncate(join(dir, 'big.md'), 11 * 1024 * 1024);
+    expect((await scanSkillDir(dir, ['SKILL.md', 'big.md'])).scripts).toEqual(['big.md']);
+  });
+  it.skipIf(process.getuid?.() === 0)('scanSkillDir: a file that cannot be read counts as a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'locked.txt'), 'x');
+    await chmod(join(dir, 'locked.txt'), 0o000);
+    try { expect((await scanSkillDir(dir, ['SKILL.md', 'locked.txt'])).scripts).toEqual(['locked.txt']); }
+    finally { await chmod(join(dir, 'locked.txt'), 0o600); }
   });
 });
