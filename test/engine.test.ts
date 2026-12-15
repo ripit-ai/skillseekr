@@ -520,6 +520,22 @@ describe('engine security', () => {
     expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
   });
 
+  it('a SKILL.md nested deeper than skills are indexed blocks every skill that holds it, but not its siblings', async () => {
+    const files: Record<string, string> = { 'skills/sib/SKILL.md': good('sib') };
+    let dir = 'skills/a';
+    for (let i = 0; i < 6; i++) { files[`${dir}/SKILL.md`] = good('a'); dir += '/a'; }
+    const s = await setup({ repos: { 'o/r': repoWith(files) } });
+    await s.write({ r: gh('r') });
+    await pull(s.ctx);
+    const c = await createEngine(s.offline).catalog();
+    const held = ['a', 'a/a', 'a/a/a', 'a/a/a/a', 'a/a/a/a/a'];
+    expect(c.skills.map((k) => k.id).sort()).toEqual([...held, 'sib']);
+    for (const id of held) {
+      expect(c.byId(id)!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scan', rules: ['integrity/nested-too-deep'] } });
+    }
+    expect(c.byId('sib')!.security.status).toBe('clean');
+  });
+
   describe('allow_scripts', () => {
     const withScript = { 'skills/a/SKILL.md': good('a'), 'skills/a/scripts/run.py': 'print(1)\n', 'skills/b/SKILL.md': good('b'), 'skills/b/scripts/run.py': 'print(2)\n', 'skills/c/SKILL.md': good('c') };
 

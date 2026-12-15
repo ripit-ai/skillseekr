@@ -5,7 +5,7 @@ import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { parseFrontmatter } from '../catalog/frontmatter.js';
-import { MAX_FILE_BYTES, MAX_SCAN_BYTES, SNIFF_BYTES } from '../catalog/limits.js';
+import { MAX_FILE_BYTES, MAX_NESTED_SKILLS, MAX_SCAN_BYTES, SNIFF_BYTES } from '../catalog/limits.js';
 import { RULES, TOOL_KEYS, ruleMatch, ruleMatches, ruleTest, toolGrants, type Rule } from './rules.js';
 import { downgradeReason, quotedSpans, readsPatterns, type FileKind, type Span } from './context.js';
 
@@ -109,6 +109,30 @@ class Invocations {
 export const SKILL_SCAN_BUDGET = 12 * 1024 * 1024;
 
 export const UNSCANNABLE_RULE = 'integrity/unscannable-file';
+export const NESTED_TOO_DEEP_RULE = 'integrity/nested-too-deep';
+
+/**
+ * Discovery indexes skills nested at most MAX_NESTED_SKILLS deep, and a block entry is checked only against indexed
+ * skills: a SKILL.md deeper than that could carry blocked content unseen. So it fails closed: every skill whose files
+ * hold one gets a critical finding. `files` is the skill's file list; `held` how many skills hold the skill itself.
+ */
+export function nestedTooDeep(files: string[], held: number): Finding[] {
+  return nestedSkillDirs(files).filter((d) => held + d.level > MAX_NESTED_SKILLS).map((d) => ({
+    rule: NESTED_TOO_DEEP_RULE, severity: 'critical', file: `${d.dir}/SKILL.md`, line: 1,
+    message: `a skill nested more than ${MAX_NESTED_SKILLS} skills deep, so block entries can't be checked against it`,
+  }));
+}
+
+/** The folders of the skills nested in a skill, from its file list, each with how many skills between it and the skill (1 = directly inside). */
+export function nestedSkillDirs(files: string[]): Array<{ dir: string; level: number }> {
+  const dirs = files.filter((f) => f.endsWith('/SKILL.md')).map((f) => f.slice(0, -'/SKILL.md'.length));
+  const set = new Set(dirs);
+  return dirs.map((dir) => {
+    let level = 1;
+    for (let i = dir.indexOf('/'); i >= 0; i = dir.indexOf('/', i + 1)) if (set.has(dir.slice(0, i))) level++;
+    return { dir, level };
+  });
+}
 
 /**
  * Text rules that can be downgraded look at every match on a line (Task 2 review): a quoted or defensive first match

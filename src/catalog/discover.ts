@@ -2,7 +2,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { parseFrontmatter } from './frontmatter.js';
 import { contentHash } from './hash.js';
-import { MAX_FILE_BYTES } from './limits.js';
+import { MAX_FILE_BYTES, MAX_NESTED_SKILLS } from './limits.js';
 
 const MAX_COMPATIBILITY = 500;
 
@@ -53,9 +53,6 @@ const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * including folders inside another skill (the outer skill's files still include them).
  * Never follows symlinks; never throws for bad input.
  */
-/** A skill may sit inside at most this many other skills (a/b/c/d/e: e is inside 4). */
-export const MAX_NESTED_SKILLS = 4;
-
 export async function discoverSkills(treeRoot: string, skillsDir: string): Promise<DiscoveredSkill[]> {
   const norm = skillsDir.replace(/\\/g, '/');
   // Leading/trailing slashes are stripped (the path stays under treeRoot); drive-letter paths are refused.

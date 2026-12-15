@@ -4,7 +4,7 @@ import { blockedReason, type Catalog } from '../catalog/catalog.js';
 import { contentHash } from '../catalog/hash.js';
 import { evaluate, type Security } from '../policy/evaluate.js';
 import { cachedScan } from '../scan/cache.js';
-import { scanSkillDir, UNSCANNABLE_RULE, withExecutables, type Finding } from '../scan/scan.js';
+import { nestedSkillDirs, nestedTooDeep, scanSkillDir, UNSCANNABLE_RULE, withExecutables, type Finding } from '../scan/scan.js';
 import type { Installed } from './installer.js';
 
 /**
@@ -18,14 +18,14 @@ export async function securityOfInstalled(i: Installed, catalog: Catalog, _ctx: 
     const scan = () => scanSkillDir(i.dir, files);
     // Quality findings are not security findings (P2-R20); installed copies get the scan only.
     const r = await withExecutables(catalog.cacheDir !== undefined ? await cachedScan(catalog.cacheDir, hash, scan) : await scan(), i.dir, files);
-    const findings: Finding[] = [...r.findings];
+    const nested = nestedSkillDirs(files);
+    const findings: Finding[] = [...r.findings, ...nestedTooDeep(files, 0)];
     // allow_scripts is matched through the registry the copy came from (its marker's name and via); a registry no
     // longer in the local config gets only the top-level value.
     const own = evaluate({ id, contentHash: hash, source: { registry: i.marker.registry, via: i.marker.via } }, findings, catalog.policy, r.scripts);
     if (own.status === 'blocked') return own;
     // The copy ships the skills nested in it: a content_hash block on one blocks the copy (as the catalog does).
-    const nested = files.filter((f) => f.endsWith('/SKILL.md')).map((f) => f.slice(0, -'/SKILL.md'.length));
-    for (const sub of nested) {
+    for (const { dir: sub } of nested) {
       const inner = evaluate({ id: `${id}/${sub}`, contentHash: (await contentHash(join(i.dir, sub))).hash }, [], catalog.policy);
       if (inner.blockedBy?.kind === 'deny') return { status: 'blocked', findings, blockedBy: inner.blockedBy, note: `contains blocked skill ${id}/${sub}` };
     }
