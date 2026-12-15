@@ -107,6 +107,8 @@ A script is any of these, and the check fails closed:
 - a file the skill runs through an interpreter (`bash tools/run.txt`);
 - a file that could not be read, and every file of a skill whose scan failed.
 
+Markdown files (`.md`, `.markdown`) are never scripts, unless they can't be read. Code blocks, a `#!` first line, the executable bit (WSL and Windows checkouts often set it on every file) and prose that names one after an interpreter don't change that. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
+
 A skill that contains a nested skill with scripts has those scripts too.
 
 Allow them in your local config, at the top level or on a `github`/`http` entry:

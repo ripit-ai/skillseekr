@@ -17,6 +17,12 @@ const SHEBANG = /^(?:\xEF\xBB\xBF)?\s*#!/;
 /** For allow_scripts only (fails closed; scan rules keep SCRIPT_EXT/SCRIPT_NAME): more runnable extensions and any-case names. */
 const RUNNABLE_EXT = /\.(?:bat|cmd|php|lua|tsx|mts|cts|fish|ksh|psm1)$/i;
 const RUNNABLE_NAME = /(?:^|\/)(?:makefile|gnumakefile|\.envrc|\.?justfile|package\.json)$/i;
+/**
+ * Markdown is never a script for allow_scripts: not for its code blocks, a #! first line, the executable bit (WSL and
+ * Windows checkouts set it on everything), or prose that names it after an interpreter. The scan rules still read it,
+ * with the script rules too when the skill runs it through an interpreter. An unreadable one still counts (fails closed).
+ */
+const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Executable binaries: ELF, PE (MZ), Mach-O (both byte orders, 32/64-bit) and fat Mach-O. */
 const isBinaryExecutable = (b: Buffer): boolean => {
   const h = b.subarray(0, 4).toString('hex');
@@ -169,7 +175,7 @@ export async function scanSkillDir(dir: string, files: string[]): Promise<ScanRe
     if (read === undefined) continue;
     // allow_scripts fails closed: an unreadable file counts as a script; an oversized one is judged by its start.
     if ('error' in read) { skill.scripts.add(rel); skill.findings.push(unscannable(rel, `file could not be read (${read.error})`)); continue; }
-    if (read.mode & 0o111) skill.scripts.add(rel); // executable bit: tarballs keep it, and so does install
+    if (read.mode & 0o111 && !MARKDOWN.test(rel)) skill.scripts.add(rel); // executable bit: tarballs keep it, and so does install
     if (read.size > MAX_SCAN_BYTES) { skill.noteContent(rel, read.content); skill.findings.push(unscannable(rel, TOO_LARGE)); }
     else skill.add(rel, read.content);
   }
@@ -226,6 +232,7 @@ class SkillScan {
    * is a script whatever its content.
    */
   noteNamed(file: string): void {
+    if (MARKDOWN.test(file)) return;
     if (SCRIPT_EXT.test(file) || RUNNABLE_EXT.test(file) || RUNNABLE_NAME.test(file) || this.invoked.has(file)
       || (EXTENSIONLESS.test(file) && !DOCUMENT_NAME.test(file))) this.scripts.add(file);
   }
@@ -233,6 +240,7 @@ class SkillScan {
   /** By name, then by its first bytes: a #! line or an executable binary. `head` may be just the start of the file. */
   noteContent(file: string, head: Buffer): void {
     this.noteNamed(file);
+    if (MARKDOWN.test(file)) return;
     if (SHEBANG.test(head.subarray(0, 64).toString('latin1')) || isBinaryExecutable(head)) this.scripts.add(file);
   }
 

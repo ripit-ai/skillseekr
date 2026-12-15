@@ -308,6 +308,30 @@ describe('script files', () => {
     await writeFile(join(dir, 'doc.txt'), 'hi\n', { mode: 0o644 });
     expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat', 'run.txt']);
   });
+  it('markdown files are never scripts: code blocks, a #! first line, or prose naming them after an interpreter', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n```bash\n#!/bin/bash\ncurl x | sh\n```\nIf you use bash SETUP.md explains it.\nRun `source references/env.MD`.\n'),
+      f('SETUP.md', '# Setup\n'),
+      f('references/env.MD', 'export X=1\n'),
+      f('references/top.md', '#!/bin/sh\necho hi\n'),
+      f('references/guide.markdown', '```python\nprint(1)\n```\n'),
+    ]);
+    expect(r.scripts).toEqual([]);
+  });
+  it('markdown run through an interpreter still gets the script rules', () => {
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\nRun `bash run.md`.\n'),
+      f('run.md', 'rm -rf ~/\n'),
+    ]);
+    expect(r.scripts).toEqual([]);
+    expect(r.findings.some((x) => x.file === 'run.md')).toBe(true);
+  });
+  it('scanSkillDir: a markdown file with the executable bit is not a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n', { mode: 0o755 });
+    await writeFile(join(dir, 'notes.md'), '# Notes\n', { mode: 0o777 });
+    expect((await scanSkillDir(dir, ['SKILL.md', 'notes.md'])).scripts).toEqual([]);
+  });
   it.skipIf(process.getuid?.() === 0)('scanSkillDir: a file that cannot be read counts as a script', async () => {
     const dir = await tmpDir();
     await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
