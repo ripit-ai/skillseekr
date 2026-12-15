@@ -6,6 +6,7 @@ import type { AllowEntry } from '../../policy/types.js';
 import { CliError, findingLine, isJson, loadCatalog, lookupOrThrow, printJson, type Cli } from '../output.js';
 import { today } from './block.js';
 import { guardEdit, readEditable, writeEdited } from './registries.js';
+import { scriptFiles } from '../../catalog/catalog.js';
 
 interface AllowOpts { reason?: string; yes?: boolean; list?: boolean; prune?: boolean }
 
@@ -60,7 +61,7 @@ export function registerAllow(program: Command, cli: Cli): void {
       const sec = skill.security;
       if (sec.status === 'blocked' && sec.blockedBy?.kind === 'deny') throw new CliError('blocked by a deny entry; allow cannot lift it');
       if (sec.status === 'blocked' && sec.blockedBy?.kind === 'scripts') {
-        throw new CliError(`${skill.id} is blocked because it has scripts (${sec.blockedBy.files.join(', ')}); allow cannot lift that. Set allow_scripts for this repo or skill in your config`);
+        throw new CliError(`${skill.id} is blocked because it has scripts (${scriptFiles(sec.blockedBy.files)}); allow cannot lift that. Set allow_scripts for this repo or skill in your config`);
       }
       if (sec.status !== 'blocked' || sec.blockedBy?.kind !== 'scan') throw new CliError(`${skill.id}: nothing to allow (not blocked by the scanner)`);
       const criticals = sec.findings.filter((f) => f.severity === 'critical');

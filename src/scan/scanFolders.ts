@@ -7,7 +7,7 @@ import { parseFrontmatter } from '../catalog/frontmatter.js';
 import { contentHash } from '../catalog/hash.js';
 import { cachedScan } from './cache.js';
 import { qualityFindings, readSkillMd } from './quality.js';
-import { scanSkillDir, type Finding } from './scan.js';
+import { scanSkillDir, withExecutables, type Finding } from './scan.js';
 
 export interface ScannedSkill { target: string; skill: string; dir: string; status: 'critical' | 'warning' | 'clean'; findings: Finding[]; quality: Finding[]; scripts: string[] }
 
@@ -16,7 +16,7 @@ export const statusOf = (findings: Finding[]): ScannedSkill['status'] =>
 
 async function scanOne(target: string, id: string, dir: string, description: string, hash: string, files: string[], cacheDir?: string): Promise<ScannedSkill> {
   const scan = () => scanSkillDir(dir, files);
-  const r = cacheDir !== undefined ? await cachedScan(cacheDir, hash, scan) : await scan();
+  const r = await withExecutables(cacheDir !== undefined ? await cachedScan(cacheDir, hash, scan) : await scan(), dir, files);
   const findings = [...r.findings];
   const quality = await qualityFindings({ description, dir, files }, await readSkillMd(dir));
   return { target, skill: id, dir, status: statusOf(findings), findings, quality, scripts: [...r.scripts] };

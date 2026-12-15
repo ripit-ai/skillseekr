@@ -103,6 +103,25 @@ describe('pullLibrary', () => {
     expect((await readManifest(s.lib))!.sources[0]!.skills.map((x) => x.id)).toEqual(['a']);
   });
 
+  it('a manifest from before nested skills is rediscovered once, even at an unchanged SHA', async () => {
+    const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': skill('a'), 'skills/a/sub/b/SKILL.md': skill('b') }) } });
+    await s.write({ r: gh('r') });
+    await pull(s.ctx);
+    // What v1.1.0 left behind: no discovery stamp, and only the outer skill.
+    const file = manifestFile(s.lib);
+    const old = JSON.parse(await readFile(file, 'utf8'));
+    delete old.discovery;
+    old.sources[0].skills = old.sources[0].skills.filter((k: { id: string }) => k.id === 'a');
+    await writeFile(file, JSON.stringify(old));
+    s.github.calls.length = 0;
+    const r = await pull(s.ctx);
+    expect(tarballs(s.github.calls)).toHaveLength(1);
+    expect(changes(r)).toEqual(['added r/a/sub/b']);
+    s.github.calls.length = 0;
+    await pull(s.ctx);
+    expect(tarballs(s.github.calls)).toEqual([]);
+  });
+
   it('change list: changed, added, then removed', async () => {
     const s = await setup({ repos: { 'o/r': repoWith({ 'skills/a/SKILL.md': skill('a') }) } });
     await s.write({ r: gh('r') });

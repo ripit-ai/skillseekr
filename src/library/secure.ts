@@ -8,7 +8,7 @@ import { scriptsPolicy, type ScriptsSource } from '../policy/scripts.js';
 import type { Policy } from '../policy/types.js';
 import { cachedScan } from '../scan/cache.js';
 import { qualityFindings, readSkillMd } from '../scan/quality.js';
-import { UNSCANNABLE_RULE, scanSkillDir, type Finding } from '../scan/scan.js';
+import { UNSCANNABLE_RULE, scanSkillDir, withExecutables, type Finding } from '../scan/scan.js';
 import { SIGNATURE_FILE, verifySkillDir } from '../sign/sign.js';
 import type { Config, Problem, SourceEntry } from '../types.js';
 import { catalogFromManifest, readProblems } from './catalog.js';
@@ -31,7 +31,8 @@ function signatureFinding(r: { changed: string[]; error?: string }): Finding {
  * once) plus the honoured policy includes as of the last update. A manifest written before policy includes were
  * stored, with a policy include, gets a `policy/source-unavailable` error until the next update.
  */
-export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, m: Manifest): { policy: Policy; problems: Problem[] } {
+/** With no manifest (no library yet), only the local config's policy and allow_scripts. */
+export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, m: Pick<Manifest, 'policy' | 'includes'> = { policy: [], includes: [] }): { policy: Policy; problems: Problem[] } {
   const policy: Policy = {
     sources: [
       { source: { kind: 'local', file: config.path }, allow: config.policy.allow, block: config.policy.block },
@@ -69,7 +70,7 @@ export async function secureSkills(
     let quality: Finding[] = [];
     let scripts: string[] = [];
     try {
-      const r = await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files));
+      const r = await withExecutables(await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files)), s.dir, s.files);
       findings.push(...r.findings);
       scripts = r.scripts;
       quality = await qualityFindings(s, await readSkillMd(s.dir), { http: entry.type === 'http' });

@@ -62,10 +62,12 @@ describe('discoverSkills', () => {
     await put(root, 'skills/f/SKILL.md', '---\nname: f\ndescription: d\nlicense: Apache-2.0\ncompatibility: Needs network access\nmetadata:\n  version: "1.0"\nallowed-tools: Bash(git:*) Read\n---\n');
     await put(root, 'skills/g/SKILL.md', '---\nname: g\ndescription: d\nmetadata:\n  a: 1\ncompatibility: 5\n---\n');
     await put(root, 'skills/h/SKILL.md', skillMd('h'));
-    const [f, g, h] = await discoverSkills(root, 'skills');
+    await put(root, 'skills/i/SKILL.md', '---\nname: i\ndescription: d\nmetadata: {}\n---\n');
+    const [f, g, h, i] = await discoverSkills(root, 'skills');
     expect(f!.fields).toEqual({ license: 'Apache-2.0', compatibility: 'Needs network access', metadata: { version: '1.0' }, allowedTools: 'Bash(git:*) Read' });
     expect(g!.fields).toBeUndefined();
     expect(h!.fields).toBeUndefined();
+    expect(i!.fields).toBeUndefined(); // an empty metadata map is nothing to show
   });
   it('compatibility is stored at most 500 characters long', async () => {
     const root = await tmpDir();

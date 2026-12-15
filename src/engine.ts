@@ -4,7 +4,7 @@ import { Catalog } from './catalog/catalog.js';
 import { loadConfig } from './config/load.js';
 import { readProblems, type RegistryView } from './library/catalog.js';
 import { configHash, manifestFile, readManifest, type Manifest } from './library/manifest.js';
-import { securedCatalog, type SecureDeps } from './library/secure.js';
+import { policyFor, securedCatalog, type SecureDeps } from './library/secure.js';
 import { configPath, libraryDir } from './paths.js';
 import { EMPTY_POLICY } from './policy/types.js';
 import type { IncludeInfo, Override } from './resolve/resolve.js';
@@ -66,7 +66,7 @@ export function createEngine(ctx: Ctx, deps: EngineDeps = {}): Engine {
     const problems: Problem[] = [...config.problems];
     if (!manifest) {
       problems.push({ level: 'error', code: 'library/empty', message: LIBRARY_EMPTY });
-      return { catalog: new Catalog([], [], problems, false, EMPTY_POLICY), views: [], includes: [], overrides: [], problems, dir, stamps };
+      return { catalog: new Catalog([], [], problems, false, policyFor(config).policy), views: [], includes: [], overrides: [], problems, dir, stamps };
     }
     problems.push(...readProblems(manifest).filter((p) => !fromConfig(p)));
     if (config.exists) {

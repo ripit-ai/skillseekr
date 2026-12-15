@@ -103,11 +103,11 @@ A script is any of these, and the check fails closed:
 
 - a file named like one: `.sh .bash .zsh .py .js .mjs .cjs .ts .tsx .mts .cts .rb .pl .ps1 .psm1 .bat .cmd .php .lua .fish .ksh` (any case), `Makefile`, `justfile`, `.envrc`, `package.json` (any case);
 - an extensionless file other than `LICENSE`, `README`, `NOTICE`, `CHANGELOG`, `AUTHORS` or `COPYING`;
-- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set;
+- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set (except on filesystems where every file has it: Windows drives under WSL without the `metadata` mount option, and FAT, exFAT and NTFS mounts);
 - a file the skill runs through an interpreter (`bash tools/run.txt`);
 - a file that could not be read, and every file of a skill whose scan failed.
 
-Markdown files (`.md`, `.markdown`) are not scripts because of code blocks, the executable bit alone (WSL and Windows checkouts often set it on every file) or prose that names one after an interpreter. One that starts with `#!`, is an executable binary or can't be read still counts. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
+Markdown files (`.md`, `.markdown`) are not scripts because of code blocks, the executable bit alone (checkouts made on Windows often set it on every file) or prose that names one after an interpreter. One that starts with `#!`, is an executable binary or can't be read still counts. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
 
 A skill that contains a nested skill with scripts has those scripts too.
 

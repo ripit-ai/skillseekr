@@ -15,7 +15,8 @@ import type { Config, Problem, RegistryEntry } from './types.js';
 const err = (code: string, message: string, file?: string): Problem => ({ level: 'error', code, message, ...(file ? { file } : {}) });
 const usesEnvAuth = (e: RegistryEntry) => e.auth.type === 'github_token' || e.auth.type === 'bearer' || e.auth.type === 'basic';
 
-async function validateSkillDir(dir: string): Promise<Problem[]> {
+/** seen: scan findings already reported (by a skill this one is nested in), so they aren't reported twice. */
+async function validateSkillDir(dir: string, seen = new Set<string>()): Promise<Problem[]> {
   const file = join(dir, 'SKILL.md');
   let text: string;
   try {
@@ -24,7 +25,7 @@ async function validateSkillDir(dir: string): Promise<Problem[]> {
     return [err('skill/no-skill-md', `${dir} has no SKILL.md, so it is not a skill folder`, file)];
   }
   const fm = parseFrontmatter(text);
-  if (!fm.ok) return [err('skill/missing-frontmatter', `${file}: no YAML frontmatter (a leading "---" block with name and description)`, file), ...await scanProblems(dir, '')];
+  if (!fm.ok) return [err('skill/missing-frontmatter', `${file}: no YAML frontmatter (a leading "---" block with name and description)`, file), ...await scanProblems(dir, '', seen)];
   const problems: Problem[] = [];
   if (fm.lenient) problems.push({ level: 'warning', code: 'frontmatter/lenient', message: `${file}: frontmatter is not strict YAML`, file });
   const name = typeof fm.data.name === 'string' ? fm.data.name.trim() : '';
@@ -34,16 +35,19 @@ async function validateSkillDir(dir: string): Promise<Problem[]> {
   if (typeof fm.data.description !== 'string' || fm.data.description.trim() === '') {
     problems.push(err('skill/missing-description', `${file}: frontmatter has no "description"`, file));
   }
-  problems.push(...await scanProblems(dir, typeof fm.data.description === 'string' ? fm.data.description : ''));
+  problems.push(...await scanProblems(dir, typeof fm.data.description === 'string' ? fm.data.description : '', seen));
   return problems;
 }
 
 /** Scanner findings (`scan/<rule>`, critical = error) and quality findings (`quality/...`, warnings) for a skill folder. */
-async function scanProblems(dir: string, description: string): Promise<Problem[]> {
+async function scanProblems(dir: string, description: string, seen: Set<string>): Promise<Problem[]> {
   try {
     const { files } = await contentHash(dir);
     const out: Problem[] = [];
     for (const f of (await scanSkillDir(dir, files)).findings) {
+      const key = [f.rule, join(dir, f.file), f.line, f.message].join('\0');
+      if (seen.has(key)) continue;
+      seen.add(key);
       out.push({ level: f.severity === 'critical' ? 'error' : 'warning', code: `scan/${f.rule}`, file: join(dir, f.file),
         message: `${f.file}:${f.line} ${f.message}${f.downgraded ? ` (${f.downgraded})` : ''}` });
     }
@@ -109,10 +113,11 @@ export async function validatePath(p: string, ctx: Ctx): Promise<{ problems: Pro
     const nested = await discoverSkills(p, '');
     const isSkill = await stat(join(p, 'SKILL.md')).then((x) => x.isFile(), () => false);
     // A skills root (no SKILL.md, skills below it) is not itself a skill: only the skills are checked.
-    const problems = isSkill || nested.length === 0 ? await validateSkillDir(p) : [];
+    const seen = new Set<string>();
+    const problems = isSkill || nested.length === 0 ? await validateSkillDir(p, seen) : [];
     // Skills nested in the folder are skills too: validate each, naming it in its messages.
     for (const n of nested) {
-      problems.push(...(await validateSkillDir(n.dir)).map((x) => ({ ...x, message: `[${n.id}] ${x.message}` })));
+      problems.push(...(await validateSkillDir(n.dir, seen)).map((x) => ({ ...x, message: `[${n.id}] ${x.message}` })));
     }
     return { problems };
   }

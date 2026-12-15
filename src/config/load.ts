@@ -19,11 +19,12 @@ const common = { auth: authField, cache_enabled: z.boolean().default(true), desc
 
 const allowScriptsSchema = z.union([z.boolean(), z.array(z.string().min(1))]);
 
+const downloadLimitSchema = z.number().int().min(1).max(2048);
 const entrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('github'), owner: z.string().min(1), repo: z.string().min(1),
     skills_dir: z.string(), ref: z.string().min(1), instructions: z.string().optional(), allow_scripts: allowScriptsSchema.optional(),
-    max_download_mb: z.number().int().min(1).max(2048).optional(), ...common,
+    max_download_mb: downloadLimitSchema.optional(), ...common,
   }),
   z.object({
     type: z.literal('http'), url: z.string().min(1), skill_name: z.string().min(1),
@@ -118,7 +119,22 @@ function parseRegistries(root: Node, problems: Problem[], opts: { file: string; 
   for (const prop of regs.children ?? []) {
     const name = String(prop.children?.[0]?.value);
     const valueNode = prop.children?.[1];
-    const parsed = entrySchema.safeParse(valueNode ? getNodeValue(valueNode) : undefined);
+    let raw: unknown = valueNode ? getNodeValue(valueNode) : undefined;
+    // An included file can't set these, so a bad value there must not cost the entry: it is dropped with the
+    // warning it would get anyway (a valid max_download_mb is dropped later, in resolve).
+    if (!isLocalConfig && raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+      const { allow_scripts: scripts, max_download_mb: limit, ...rest } = raw as Record<string, unknown>;
+      if (scripts !== undefined) problems.push(untrustedAllowScripts(file, name));
+      const badLimit = limit !== undefined && !downloadLimitSchema.safeParse(limit).success;
+      if (badLimit) {
+        problems.push({
+          level: 'warning', code: 'config/untrusted-download-limit', registry: name, file,
+          message: `${file}: max_download_mb on registry "${name}" is ignored in an included registries file; the default limit is used`,
+        });
+      }
+      raw = { ...rest, ...(limit !== undefined && !badLimit && { max_download_mb: limit }) };
+    }
+    const parsed = entrySchema.safeParse(raw);
     if (!parsed.success) {
       const detail = parsed.error.issues
         .map((i) => (i.path.length ? `${i.path.join('.')}: ${i.message}` : i.message)).join('; ');
@@ -130,10 +146,6 @@ function parseRegistries(root: Node, problems: Problem[], opts: { file: string; 
     }
     const entry = parsed.data as RegistryEntry;
     if (!isLocalConfig && (entry.type === 'github-registry' || entry.type === 'http-registry')) entry.policy = false;
-    if (!isLocalConfig && (entry.type === 'github' || entry.type === 'http') && entry.allow_scripts !== undefined) {
-      delete entry.allow_scripts;
-      problems.push(untrustedAllowScripts(file, name));
-    }
     registries.push([name, entry]);
   }
   return { registries, problems, policy };

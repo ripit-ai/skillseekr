@@ -399,6 +399,16 @@ describe('blocked skills and installed-copy security', () => {
     expect(sec.blockedBy).toMatchObject({ kind: 'deny' });
   });
 
+  it('a block by content_hash of a skill nested in the installed copy blocks the copy', async () => {
+    const { src, ctx, proj } = await setup();
+    const skill = await mkSkill(src, 'a', { 'SKILL.md': '---\nname: a\n---\nhi', 'sub/b/SKILL.md': '---\nname: b\n---\nnested' });
+    await installSkill(skill, 'project', ctx);
+    const hash = (await contentHash(join(proj, '.claude/skills/a/sub/b'))).hash;
+    const policy: Policy = { trust: [], sources: [{ source: { kind: 'local', file: '/c' }, allow: {}, block: [{ content_hash: hash, reason: 'known bad', added: '2026-11-14' }] }] };
+    const sec = await securityOfInstalled(await installedOf(ctx, 'a'), withPolicy(catalogOf(skill), policy), ctx);
+    expect(sec).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' }, note: 'contains blocked skill a/sub/b' });
+  });
+
   it('never throws: an unreadable installed dir is blocked as unscannable', async () => {
     const { src, ctx } = await setup();
     await installSkill(await mkSkill(src, 'a'), 'project', ctx);

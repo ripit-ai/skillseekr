@@ -102,6 +102,23 @@ describe('parseRegistriesFile', () => {
     expect(f.problems.filter((p) => p.code === 'config/untrusted-allow-scripts').map((p) => [p.level, p.registry])).toEqual([['warning', undefined], ['warning', 'g']]);
   });
 
+  it('an included file with a bad allow_scripts or max_download_mb still loads the entry, without them', () => {
+    const f = parseRegistriesFile(`{"registries":{
+      "g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","allow_scripts":"yes","max_download_mb":4096},
+      "h":{"type":"http","url":"https://x.example/SKILL.md","skill_name":"h","allow_scripts":7}}}`, { file: 'inc', isLocalConfig: false });
+    expect(f.registries.map(([n]) => n)).toEqual(['g', 'h']);
+    expect((f.registries[0]![1] as GithubEntry).max_download_mb).toBeUndefined();
+    expect(f.problems.map((p) => [p.code, p.registry])).toEqual([
+      ['config/untrusted-allow-scripts', 'g'], ['config/untrusted-download-limit', 'g'], ['config/untrusted-allow-scripts', 'h'],
+    ]);
+  });
+
+  it('a bad max_download_mb in the local config is still an invalid entry', () => {
+    const f = parseRegistriesFile(`{"registries":{"g":{"type":"github","owner":"o","repo":"r","skills_dir":"s","ref":"main","max_download_mb":4096}}}`, opts);
+    expect(f.registries).toEqual([]);
+    expect(f.problems.map((p) => p.code)).toEqual(['config/invalid-entry']);
+  });
+
   it('honours policy:true in the local config', () => {
     const f = parseRegistriesFile(`{"registries":{"x":{"type":"github-registry","owner":"o","repo":"r","ref":"main","policy":true}}}`, opts);
     expect((f.registries[0][1] as GithubRegistryEntry).policy).toBe(true);

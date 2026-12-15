@@ -37,7 +37,7 @@ export function skillFields(data: Record<string, unknown>): SkillFields | undefi
   const compatibility = str(data.compatibility);
   if (compatibility !== undefined) f.compatibility = compatibility.slice(0, MAX_COMPATIBILITY); // spec limit; longer is a warning
   const m = data.metadata;
-  if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.values(m).every((v) => typeof v === 'string')) {
+  if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.keys(m).length > 0 && Object.values(m).every((v) => typeof v === 'string')) {
     f.metadata = Object.fromEntries(Object.entries(m as Record<string, string>));
   }
   const t = data['allowed-tools'];

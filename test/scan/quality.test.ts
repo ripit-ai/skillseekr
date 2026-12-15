@@ -213,6 +213,15 @@ describe('Agent Skills spec rules (warnings)', () => {
     expect(rules(flat)).not.toContain('quality/reference-chain');
   });
 
+  it('reference-chain: links in SKILL.md code fences, and fences that close with text after them, do not count', async () => {
+    const files = { 'references/guide.md': '# Guide\n\nSee [detail](detail.md).\n', 'references/detail.md': 'x' };
+    const fenced = await spec({ body: '```md\n[guide](references/guide.md)\n```\n', files });
+    expect(rules(fenced)).not.toContain('quality/reference-chain');
+    // "``` not a close" doesn't end the fence, so the link after it is still inside it.
+    const notClosed = await spec({ body: '```\nx\n``` not a close\n[guide](references/guide.md)\n```\n', files });
+    expect(rules(notClosed)).not.toContain('quality/reference-chain');
+  });
+
   it('http-missing-files: an http skill that refers to local files gets one warning, and no broken-reference', async () => {
     const f = await spec({ http: true, body: 'Run `scripts/fill.py`.\nSee [ref](references/a.md).\n' });
     expect(rules(f).filter((r) => r === 'quality/http-missing-files')).toHaveLength(1);

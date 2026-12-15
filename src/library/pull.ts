@@ -9,7 +9,7 @@ import { fetchHttpBody, invalidSkillName } from '../sources/http.js';
 import type { IncludeEntry, Problem } from '../types.js';
 import { githubFolder, httpFolder, includeFile, MARKER, OLD_PREFIX, STAGING } from './layout.js';
 import { acquireLock, LockBusyError } from './lock.js';
-import { configHash, MANIFEST_VERSION, manifestFile, readManifest, writeManifest, type IncludeRecord, type Manifest, type ManifestSkill, type SourceRecord } from './manifest.js';
+import { configHash, DISCOVERY_VERSION, MANIFEST_VERSION, manifestFile, readManifest, writeManifest, type IncludeRecord, type Manifest, type ManifestSkill, type SourceRecord } from './manifest.js';
 export { configHash } from './manifest.js';
 import { cleanLeftovers, prune, removeOld, rollBack, swapIn } from './swap.js';
 import { textHash, verifyFolders } from './verify.js';
@@ -152,7 +152,8 @@ async function pullLocked(
   async function stage(g: Group, i: number): Promise<Outcome> {
     const fetcher = g.regs.find((r) => r.trusted) ?? g.regs[0]!;
     const e = fetcher.entry;
-    const known = badPrev.has(g.folder) ? undefined : prev?.sources.find((s) => s.folder === g.folder);
+    // An older manifest's skill records lack what discovery finds now: fetch again instead of keeping them.
+    const known = badPrev.has(g.folder) || prev?.discovery !== DISCOVERY_VERSION ? undefined : prev.sources.find((s) => s.folder === g.folder);
     const maxDownloadMb = localLimit(g.folder);
     const dir = join(staging, `s${i}`);
     let out: { kind: 'staged' | 'kept'; sha?: string; etag?: string; stagedDir?: string; base: string };
@@ -324,7 +325,7 @@ async function pullLocked(
     }
 
     const manifest: Manifest = {
-      version: MANIFEST_VERSION, updatedAt: now, configHash: configHash(text),
+      version: MANIFEST_VERSION, discovery: DISCOVERY_VERSION, updatedAt: now, configHash: configHash(text),
       sources, includes, overrides: res.overrides, problems: [...problems],
       // Only the includes' policy is stored: the local config's allow/block/trust is read fresh on every load.
       policy: res.policy.sources.flatMap((p) => (p.source.kind === 'include'

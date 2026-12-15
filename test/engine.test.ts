@@ -546,6 +546,16 @@ describe('engine security', () => {
       expect([some.byId('a')!.security.status, some.byId('b')!.security.status]).toEqual(['clean', 'blocked']);
     });
 
+    it('with no library yet, the catalog still carries the local allow_scripts and block entries', async () => {
+      const s = await setup();
+      const block = [{ id: 'x', reason: 'no', added: '2026-12-14' }];
+      await s.write({ r: gh('r') }, { allow_scripts: true, block });
+      const c = await createEngine(s.offline).catalog();
+      expect(c.problems.map((p) => p.code)).toContain('library/empty');
+      expect(c.policy.scripts).toMatchObject({ global: true });
+      expect(c.policy.sources).toMatchObject([{ source: { kind: 'local' }, block }]);
+    });
+
     it('a change to allow_scripts applies at the next catalog load, without an update', async () => {
       const s = await setup({ repos: { 'o/r': repoWith(withScript) } });
       await s.write({ r: gh('r') });

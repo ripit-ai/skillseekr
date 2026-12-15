@@ -5,6 +5,7 @@ import type { ResolvedRegistry, Override } from '../resolve/resolve.js';
 import type { Problem } from '../types.js';
 import { CLEAN, type Security, type SecurityStatus } from '../policy/evaluate.js';
 import { EMPTY_POLICY, type Policy } from '../policy/types.js';
+import { printable } from '../printable.js';
 import { Bm25Index } from './search.js';
 import { MAX_FILE_BYTES, SNIFF_BYTES } from './limits.js';
 import type { Finding } from '../scan/scan.js';
@@ -33,18 +34,19 @@ export interface SearchHit {
  * Why a blocked skill is refused, as a fragment without a prefix or a final period: the deny entry and its reason, or
  * the first critical finding's rule and place. Callers write "<prefix>: <reason>." (Minor 2).
  */
+/** A scripts block's file names, joined for printing. */
+export const scriptFiles = (files: string[]): string => files.map(printable).join(', ');
+
 export function blockedReason(sec: Security): string {
   const by = sec.blockedBy;
   if (by?.kind === 'deny') {
     const what = 'id' in by.entry ? `id ${by.entry.id}` : `content_hash ${by.entry.content_hash}`;
-    const where = by.source.kind === 'local' ? 'the local config' : `policy include "${by.source.name}"`;
-    return `a block entry (${what}) in ${where}: ${by.entry.reason.trim().replace(/\.+$/, '')}`;
+    const where = by.source.kind === 'local' ? 'the local config' : `policy include "${printable(by.source.name)}"`;
+    return `a block entry (${printable(what)}) in ${where}: ${printable(by.entry.reason.trim().replace(/\.+$/, ''))}`;
   }
-  if (by?.kind === 'scripts') {
-    return `it has scripts (${by.files.join(', ')}) and allow_scripts is off; set allow_scripts for this repo or skill in your config`;
-  }
+  if (by?.kind === 'scripts') return `it has scripts (${scriptFiles(by.files)}) and allow_scripts is off; set allow_scripts for this repo or skill in your config`;
   const f = sec.findings.find((x) => x.severity === 'critical');
-  return f ? `${f.rule} in ${f.file}:${f.line}` : 'a critical finding';
+  return f ? `${f.rule} in ${printable(f.file)}:${f.line}` : 'a critical finding';
 }
 
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
