@@ -1,11 +1,11 @@
 // The security scan: reads a skill's files, classifies them, runs RULES line by line and applies the
 // context-aware downgrade. Ported in structure from skillyard (MIT) src/scan.js @ 83ee690 (scanFiles).
 // Pure pattern matching: no network, no AI, deterministic.
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { parseFrontmatter } from '../catalog/frontmatter.js';
-import { MAX_FILE_BYTES, MAX_SCAN_BYTES, SNIFF_BYTES } from '../catalog/limits.js';
+import { MAX_FILE_BYTES, MAX_NESTED_SKILLS, MAX_SCAN_BYTES, SNIFF_BYTES } from '../catalog/limits.js';
 import { RULES, TOOL_KEYS, ruleMatch, ruleMatches, ruleTest, toolGrants, type Rule } from './rules.js';
 import { downgradeReason, quotedSpans, readsPatterns, type FileKind, type Span } from './context.js';
 
@@ -109,6 +109,30 @@ class Invocations {
 export const SKILL_SCAN_BUDGET = 12 * 1024 * 1024;
 
 export const UNSCANNABLE_RULE = 'integrity/unscannable-file';
+export const NESTED_TOO_DEEP_RULE = 'integrity/nested-too-deep';
+
+/**
+ * Discovery indexes skills nested at most MAX_NESTED_SKILLS deep, and a block entry is checked only against indexed
+ * skills: a SKILL.md deeper than that could carry blocked content unseen. So it fails closed: every skill whose files
+ * hold one gets a critical finding. `files` is the skill's file list; `held` how many skills hold the skill itself.
+ */
+export function nestedTooDeep(files: string[], held: number): Finding[] {
+  return nestedSkillDirs(files).filter((d) => held + d.level > MAX_NESTED_SKILLS).map((d) => ({
+    rule: NESTED_TOO_DEEP_RULE, severity: 'critical', file: `${d.dir}/SKILL.md`, line: 1,
+    message: `a skill nested more than ${MAX_NESTED_SKILLS} skills deep, so block entries can't be checked against it`,
+  }));
+}
+
+/** The folders of the skills nested in a skill, from its file list, each with how many skills between it and the skill (1 = directly inside). */
+export function nestedSkillDirs(files: string[]): Array<{ dir: string; level: number }> {
+  const dirs = files.filter((f) => f.endsWith('/SKILL.md')).map((f) => f.slice(0, -'/SKILL.md'.length));
+  const set = new Set(dirs);
+  return dirs.map((dir) => {
+    let level = 1;
+    for (let i = dir.indexOf('/'); i >= 0; i = dir.indexOf('/', i + 1)) if (set.has(dir.slice(0, i))) level++;
+    return { dir, level };
+  });
+}
 
 /**
  * Text rules that can be downgraded look at every match on a line (Task 2 review): a quoted or defensive first match
@@ -176,11 +200,79 @@ export async function scanSkillDir(dir: string, files: string[]): Promise<ScanRe
     if (read === undefined) continue;
     // allow_scripts fails closed: an unreadable file counts as a script; an oversized one is judged by its start.
     if ('error' in read) { skill.scripts.add(rel); skill.findings.push(unscannable(rel, `file could not be read (${read.error})`)); continue; }
-    if (read.mode & 0o111 && !MARKDOWN.test(rel)) skill.scripts.add(rel); // executable bit: tarballs keep it, and so does install
     if (read.size > MAX_SCAN_BYTES) { skill.noteContent(rel, read.content); skill.findings.push(unscannable(rel, TOO_LARGE)); }
     else skill.add(rel, read.content);
   }
   return skill.result();
+}
+
+/**
+ * Filesystems that report every file as executable unless mounted to keep real modes: Windows drives under WSL
+ * (9p with aname=drvfs, or drvfs, without the metadata option), FAT, exFAT and NTFS. The user's mounts decide this,
+ * never a repo.
+ */
+const ALL_EXECUTABLE = new Set(['drvfs', 'vfat', 'msdos', 'exfat', 'ntfs', 'ntfs3', 'fuseblk']);
+const unescapeMount = (s: string) => s.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+
+/** True when `path` (absolute, symlinks resolved) is on such a filesystem, by the /proc/mounts text `mounts`. */
+export function noExecBits(mounts: string, path: string): boolean {
+  let best: { point: string; type: string; opts: string[] } | undefined;
+  for (const line of mounts.split('\n')) {
+    const [, rawPoint, type, opts] = line.split(' ');
+    if (!rawPoint || !type || !opts) continue;
+    const point = unescapeMount(rawPoint);
+    const under = point === '/' || path === point || path.startsWith(`${point}/`);
+    if (under && (!best || point.length >= best.point.length)) best = { point, type, opts: opts.split(/[,;]/) };
+  }
+  if (!best || best.opts.includes('metadata')) return false;
+  return ALL_EXECUTABLE.has(best.type) || (best.type === '9p' && best.opts.includes('aname=drvfs'));
+}
+
+let mountsText: Promise<string> | undefined;
+
+/**
+ * The files of a skill that have an executable bit, markdown aside (see MARKDOWN). Apart from the scan, whose result
+ * is cached by content alone: two copies with the same content can differ in mode. Tarballs keep the bit, and so does
+ * install. None on a filesystem where every file has it (noExecBits).
+ */
+export async function executableFiles(dir: string, files: string[]): Promise<string[]> {
+  if (process.platform === 'linux') {
+    mountsText ??= readFile('/proc/mounts', 'utf8').catch(() => '');
+    const real = await realpath(dir).catch(() => dir);
+    if (noExecBits(await mountsText, real)) return [];
+  }
+  const out: string[] = [];
+  for (const rel of files) {
+    if (MARKDOWN.test(rel)) continue;
+    const read = await statRegular(dir, rel);
+    if (read !== undefined && read.mode & 0o111) out.push(rel);
+  }
+  return out.sort(byCodeUnit);
+}
+
+/** A scan result with the skill's executable files added to its scripts. */
+export async function withExecutables(r: ScanResult, dir: string, files: string[]): Promise<ScanResult> {
+  const exec = await executableFiles(dir, files);
+  if (exec.length === 0) return r;
+  return { ...r, scripts: [...new Set([...r.scripts, ...exec])].sort(byCodeUnit) };
+}
+
+/** The mode of a regular file under dir, reached without symlinks; undefined for anything else or an error. */
+async function statRegular(dir: string, rel: string): Promise<{ mode: number } | undefined> {
+  const parts = rel.split('/');
+  if (rel === '' || rel.includes('\0') || rel.includes('\\') || isAbsolute(rel) || parts.some((p) => p === '' || p === '.' || p === '..')) return undefined;
+  try {
+    let cur = dir;
+    let st;
+    for (const p of parts) {
+      cur = join(cur, p);
+      st = await lstat(cur);
+      if (st.isSymbolicLink()) return undefined;
+    }
+    return st?.isFile() ? { mode: st.mode } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** content: the whole file, or only its first bytes when it is over MAX_SCAN_BYTES. */

@@ -44,6 +44,27 @@ describe('discoverSkills', () => {
   it('a skill nested inside a skill is indexed too', async () => {
     expect(await ids(join(FX, 'bundled'), 'skills')).toEqual(['outer', 'outer/references/example']);
   });
+  it('skills nest at most 4 deep: deeper SKILL.md folders stay files of the skills that hold them', async () => {
+    const root = await tmpDir();
+    const chain = Array.from({ length: 8 }, (_, i) => Array(i + 1).fill('a').join('/'));
+    for (const c of chain) await put(root, `skills/${c}/SKILL.md`, skillMd('a'));
+    const found = await discoverSkills(root, 'skills');
+    expect(found.map((s) => s.id)).toEqual(chain.slice(0, 5));
+    // The deepest indexed skill still lists, hashes and so scans every file below it.
+    expect(found[4]!.files).toContain('a/a/a/SKILL.md');
+  });
+  it('a deep chain of nested skills is discovered in linear time', async () => {
+    const root = await tmpDir();
+    const deep = Array(300).fill('a').join('/');
+    await put(root, `skills/${deep}/SKILL.md`, skillMd('a'));
+    let dir = 'skills';
+    for (let i = 0; i < 300; i++) { dir += '/a'; await put(root, `${dir}/SKILL.md`, skillMd('a')); }
+    await put(root, `${dir}/big.txt`, 'x'.repeat(4 * 1024 * 1024));
+    const t = Date.now();
+    const found = await discoverSkills(root, 'skills');
+    expect(found).toHaveLength(5);
+    expect(Date.now() - t).toBeLessThan(2_000);
+  }, 60_000);
   it('the parent still lists and hashes the nested files', async () => {
     const [outer] = await discoverSkills(join(FX, 'bundled'), 'skills');
     expect(outer!.id).toBe('outer');
@@ -62,10 +83,12 @@ describe('discoverSkills', () => {
     await put(root, 'skills/f/SKILL.md', '---\nname: f\ndescription: d\nlicense: Apache-2.0\ncompatibility: Needs network access\nmetadata:\n  version: "1.0"\nallowed-tools: Bash(git:*) Read\n---\n');
     await put(root, 'skills/g/SKILL.md', '---\nname: g\ndescription: d\nmetadata:\n  a: 1\ncompatibility: 5\n---\n');
     await put(root, 'skills/h/SKILL.md', skillMd('h'));
-    const [f, g, h] = await discoverSkills(root, 'skills');
+    await put(root, 'skills/i/SKILL.md', '---\nname: i\ndescription: d\nmetadata: {}\n---\n');
+    const [f, g, h, i] = await discoverSkills(root, 'skills');
     expect(f!.fields).toEqual({ license: 'Apache-2.0', compatibility: 'Needs network access', metadata: { version: '1.0' }, allowedTools: 'Bash(git:*) Read' });
     expect(g!.fields).toBeUndefined();
     expect(h!.fields).toBeUndefined();
+    expect(i!.fields).toBeUndefined(); // an empty metadata map is nothing to show
   });
   it('compatibility is stored at most 500 characters long', async () => {
     const root = await tmpDir();

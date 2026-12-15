@@ -2,7 +2,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { parseFrontmatter } from './frontmatter.js';
 import { contentHash } from './hash.js';
-import { MAX_FILE_BYTES } from './limits.js';
+import { MAX_FILE_BYTES, MAX_NESTED_SKILLS } from './limits.js';
 
 const MAX_COMPATIBILITY = 500;
 
@@ -37,7 +37,7 @@ export function skillFields(data: Record<string, unknown>): SkillFields | undefi
   const compatibility = str(data.compatibility);
   if (compatibility !== undefined) f.compatibility = compatibility.slice(0, MAX_COMPATIBILITY); // spec limit; longer is a warning
   const m = data.metadata;
-  if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.values(m).every((v) => typeof v === 'string')) {
+  if (typeof m === 'object' && m !== null && !Array.isArray(m) && Object.keys(m).length > 0 && Object.values(m).every((v) => typeof v === 'string')) {
     f.metadata = Object.fromEntries(Object.entries(m as Record<string, string>));
   }
   const t = data['allowed-tools'];
@@ -73,26 +73,32 @@ export async function discoverSkills(treeRoot: string, skillsDir: string): Promi
   }
 
   const found: DiscoveredSkill[] = [];
-  async function walk(abs: string, rel: string): Promise<void> {
+  /** skills: how many skills hold this folder (0 above the first). */
+  async function walk(abs: string, rel: string, skills: number): Promise<void> {
     let entries;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch {
       return; // unreadable or vanished directory: skip it, keep going
     }
+    let held = skills;
     if (rel !== '' && entries.some((e) => e.isFile() && e.name === 'SKILL.md')) {
       try {
         found.push(await build(abs, rel));
       } catch {
         // unreadable SKILL.md or file vanished mid-walk: skip this skill
       }
+      held++;
+      // Each skill hashes and lists every file below it, so depth multiplies the work: past the limit, deeper
+      // SKILL.md folders stay files of the skills that hold them (listed, hashed and scanned with them).
+      if (held > MAX_NESTED_SKILLS) return;
       // keep walking: a skill folder may hold more skills, each indexed by its own path
     }
     for (const e of entries) {
-      if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name);
+      if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name, held);
     }
   }
-  await walk(root, '');
+  await walk(root, '', 0);
   return found.sort((a, b) => byCodeUnit(a.id, b.id));
 }
 

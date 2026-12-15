@@ -4,6 +4,7 @@ import type { Ctx } from '../context.js';
 import type { Engine } from '../engine.js';
 import type { Problem } from '../types.js';
 import type { Finding } from '../scan/scan.js';
+import { printable } from '../printable.js';
 
 export interface Io {
   out(s: string): void; err(s: string): void;
@@ -44,7 +45,7 @@ export const overrodeText = (o: { registry: string; via: string[] }): string => 
 
 export const errorProblems = (ps: Problem[]): Problem[] => ps.filter((p) => p.level === 'error');
 
-const problemLine = (p: Problem): string => `${p.registry ? `${p.registry}: ` : ''}${p.message.replace(/\s*\n\s*/g, ' ')}`;
+const problemLine = (p: Problem): string => printable(`${p.registry ? `${p.registry}: ` : ''}${p.message.replace(/\s*\n\s*/g, ' ')}`);
 
 /** Error-level problems (one line each) and the stale warning go to stderr, never stdout. */
 export function reportProblems(io: Io, problems: Problem[], stale: boolean): void {
@@ -93,4 +94,4 @@ export const allowedText = (label: string, rules: string[]): string => `allowed 
 
 /** `file:line rule message (downgraded reason)`: one finding, as shown by `show` and `allow`. */
 export const findingLine = (f: Finding): string =>
-  `${f.file}:${f.line} ${f.rule} ${f.message}${f.downgraded ? ` (${f.downgraded})` : ''}`;
+  `${printable(f.file)}:${f.line} ${f.rule} ${printable(f.message)}${f.downgraded ? ` (${printable(f.downgraded)})` : ''}`;

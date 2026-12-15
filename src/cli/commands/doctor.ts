@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
+import { printable } from '../../printable.js';
 import { doctor, type DoctorReport } from '../../doctor.js';
 import { CliError, isJson, printJson, table, type Io } from '../output.js';
 import type { Cli } from '../output.js';
 
 export function printDoctor(io: Io, report: DoctorReport): void {
-  io.out(table([['STATUS', 'CHECK', 'MESSAGE'], ...report.checks.map((c) => [c.status, c.id, c.message])]));
+  io.out(table([['STATUS', 'CHECK', 'MESSAGE'], ...report.checks.map((c) => [c.status, printable(c.id), printable(c.message)])]));
 }
 
 /** Exit 1 when any check failed. */

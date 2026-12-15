@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { printable } from '../../printable.js';
 import type { Command } from 'commander';
 import { validatePath } from '../../validate.js';
 import { CliError, isJson, printJson, type Cli } from '../output.js';
@@ -13,7 +14,7 @@ export function registerValidate(program: Command, cli: Cli): void {
       else if (problems.length === 0) cli.io.out(`${target}: valid\n`);
       else {
         cli.io.out(`${target}:\n`);
-        for (const p of problems) cli.io.out(`  ${p.level} ${p.code}${p.registry ? ` [${p.registry}]` : ''}: ${p.message.replace(/\s*\n\s*/g, ' ')}\n`);
+        for (const p of problems) cli.io.out(`  ${p.level} ${p.code}${p.registry ? ` [${printable(p.registry)}]` : ''}: ${printable(p.message.replace(/\s*\n\s*/g, ' '))}\n`);
       }
       if (errors.length > 0) throw new CliError(`${errors.length} ${errors.length === 1 ? 'error' : 'errors'} in ${target}`);
     });

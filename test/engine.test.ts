@@ -520,6 +520,22 @@ describe('engine security', () => {
     expect(c.byId('a')!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
   });
 
+  it('a SKILL.md nested deeper than skills are indexed blocks every skill that holds it, but not its siblings', async () => {
+    const files: Record<string, string> = { 'skills/sib/SKILL.md': good('sib') };
+    let dir = 'skills/a';
+    for (let i = 0; i < 6; i++) { files[`${dir}/SKILL.md`] = good('a'); dir += '/a'; }
+    const s = await setup({ repos: { 'o/r': repoWith(files) } });
+    await s.write({ r: gh('r') });
+    await pull(s.ctx);
+    const c = await createEngine(s.offline).catalog();
+    const held = ['a', 'a/a', 'a/a/a', 'a/a/a/a', 'a/a/a/a/a'];
+    expect(c.skills.map((k) => k.id).sort()).toEqual([...held, 'sib']);
+    for (const id of held) {
+      expect(c.byId(id)!.security).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scan', rules: ['integrity/nested-too-deep'] } });
+    }
+    expect(c.byId('sib')!.security.status).toBe('clean');
+  });
+
   describe('allow_scripts', () => {
     const withScript = { 'skills/a/SKILL.md': good('a'), 'skills/a/scripts/run.py': 'print(1)\n', 'skills/b/SKILL.md': good('b'), 'skills/b/scripts/run.py': 'print(2)\n', 'skills/c/SKILL.md': good('c') };
 
@@ -544,6 +560,16 @@ describe('engine security', () => {
       await s.write({ r: gh('r', { allow_scripts: ['a'] }) }, { allow_scripts: true });
       const some = await createEngine(s.offline).catalog();
       expect([some.byId('a')!.security.status, some.byId('b')!.security.status]).toEqual(['clean', 'blocked']);
+    });
+
+    it('with no library yet, the catalog still carries the local allow_scripts and block entries', async () => {
+      const s = await setup();
+      const block = [{ id: 'x', reason: 'no', added: '2026-12-14' }];
+      await s.write({ r: gh('r') }, { allow_scripts: true, block });
+      const c = await createEngine(s.offline).catalog();
+      expect(c.problems.map((p) => p.code)).toContain('library/empty');
+      expect(c.policy.scripts).toMatchObject({ global: true });
+      expect(c.policy.sources).toMatchObject([{ source: { kind: 'local' }, block }]);
     });
 
     it('a change to allow_scripts applies at the next catalog load, without an update', async () => {

@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { chmod, mkdir, writeFile, symlink, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { RULES } from '../../src/scan/rules.js';
-import { scanFiles, scanSkillDir, SCRIPT_EXT, SKILL_SCAN_BUDGET } from '../../src/scan/scan.js';
+import { executableFiles, noExecBits, scanFiles, scanSkillDir, SCRIPT_EXT, SKILL_SCAN_BUDGET } from '../../src/scan/scan.js';
+import { scanFolder } from '../../src/scan/scanFolders.js';
 import { tmpDir } from '../helpers/tmp.js';
 import { SCAN_BUDGET_MS, SCAN_TEST_TIMEOUT_MS } from './timeBudget.js';
 
@@ -299,14 +300,47 @@ describe('script files', () => {
     expect(r.scripts).toEqual(['JUSTFILE', 'MAKEFILE', 'bin/setup', 'mac.dat', 'tool.bin', 'win.dat',
       'x/A.PY', 'x/a.bat', 'x/a.cmd', 'x/a.cts', 'x/a.fish', 'x/a.ksh', 'x/a.lua', 'x/a.mts', 'x/a.php', 'x/a.psm1', 'x/a.tsx']);
   });
-  it('scanSkillDir: an oversized file with a #! line, and a file with the executable bit, are scripts', async () => {
+  it('scanSkillDir: an oversized file with a #! line is a script; the executable bit is left to executableFiles', async () => {
     const dir = await tmpDir();
     await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
     await writeFile(join(dir, 'big.dat'), '#!/bin/sh\n');
     await truncate(join(dir, 'big.dat'), 11 * 1024 * 1024);
     await writeFile(join(dir, 'run.txt'), 'echo hi\n', { mode: 0o755 });
     await writeFile(join(dir, 'doc.txt'), 'hi\n', { mode: 0o644 });
-    expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat', 'run.txt']);
+    // The scan result is cached by content alone, so it must not depend on file modes.
+    expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat']);
+    expect(await executableFiles(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).toEqual(['run.txt']);
+  });
+  it('scanFolder: two copies with the same content but different modes get their own scripts, cache or not', async () => {
+    const cache = await tmpDir();
+    const a = await tmpDir();
+    const b = await tmpDir();
+    for (const [d, mode] of [[a, 0o644], [b, 0o755]] as const) {
+      await writeFile(join(d, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+      await writeFile(join(d, 'tool.dat'), 'echo hi\n', { mode });
+    }
+    expect((await scanFolder('t', a, cache))[0]!.scripts).toEqual([]);
+    expect((await scanFolder('t', b, cache))[0]!.scripts).toEqual(['tool.dat']);
+    expect((await scanFolder('t', a, cache))[0]!.scripts).toEqual([]);
+  });
+  it('noExecBits: Windows drives under WSL and FAT/exFAT/NTFS mounts report every file executable', () => {
+    const mounts = [
+      '/dev/sdc / ext4 rw,relatime 0 0',
+      'C:\\134 /mnt/c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000;gid=1000;symlinkroot=/mnt/,cache=0x5 0 0',
+      'D:\\134 /mnt/d 9p rw,noatime,aname=drvfs;path=D:\\;metadata;uid=1000 0 0',
+      'drivers /usr/lib/wsl/drivers 9p ro,aname=drivers;fmask=222 0 0',
+      '/dev/sdb1 /media/usb\\040stick vfat rw,fmask=0022 0 0',
+      '/dev/sdd1 /mnt/win fuseblk rw,user_id=0 0 0',
+      'host /mnt/share 9p rw,trans=virtio 0 0',
+    ].join('\n');
+    expect(noExecBits(mounts, '/mnt/c/Users/me/proj/.claude/skills/a')).toBe(true);
+    expect(noExecBits(mounts, '/mnt/c')).toBe(true);
+    expect(noExecBits(mounts, '/mnt/d/x')).toBe(false); // drvfs with metadata keeps real modes
+    expect(noExecBits(mounts, '/mnt/cx/a')).toBe(false); // ext4 root, not /mnt/c
+    expect(noExecBits(mounts, '/home/me/.claude/skills/a')).toBe(false);
+    expect(noExecBits(mounts, '/media/usb stick/skills')).toBe(true);
+    expect(noExecBits(mounts, '/mnt/win/skills')).toBe(true);
+    expect(noExecBits(mounts, '/mnt/share/skills')).toBe(false); // other 9p shares keep their modes
   });
   it('markdown files are not scripts for code blocks or prose naming them after an interpreter', () => {
     const r = scanFiles([
@@ -339,6 +373,7 @@ describe('script files', () => {
     await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n', { mode: 0o755 });
     await writeFile(join(dir, 'notes.md'), '# Notes\n', { mode: 0o777 });
     expect((await scanSkillDir(dir, ['SKILL.md', 'notes.md'])).scripts).toEqual([]);
+    expect(await executableFiles(dir, ['SKILL.md', 'notes.md'])).toEqual([]);
   });
   it('scanSkillDir: an oversized markdown file that starts with #! is a script', async () => {
     const dir = await tmpDir();

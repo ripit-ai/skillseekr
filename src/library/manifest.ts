@@ -9,6 +9,11 @@ import type { Override } from '../resolve/resolve.js';
 import type { AllowEntry, BlockEntry } from '../policy/types.js';
 
 export const MANIFEST_VERSION = 1;
+/**
+ * How skills were discovered. A manifest without this value (v1.1.0 and earlier) has no nested skills and no optional
+ * frontmatter fields, so its skill records are never reused: the next update fetches each source again.
+ */
+export const DISCOVERY_VERSION = 2;
 
 export interface ManifestSkill extends Omit<DiscoveredSkill, 'dir'> { dir: string /* relative to the library */ }
 export interface SourceRecord {
@@ -26,6 +31,8 @@ export interface Manifest {
   sources: SourceRecord[]; includes: IncludeRecord[]; overrides: Override[]; problems: Problem[];
   /** Absent in a manifest written before policy includes were stored: reads then report the policy as unavailable. */
   policy?: PolicyRecord[];
+  /** DISCOVERY_VERSION when written; absent before nested skills. */
+  discovery?: number;
 }
 
 /** Top-level config keys that apply on every read, not at update time, so editing them never makes the library out of date. */
@@ -118,6 +125,7 @@ const manifestSchema = z.object({
   overrides: z.array(z.object({ kind: z.enum(['registry', 'skill']), key: z.string(), replaced: ref, by: ref })),
   problems: z.array(problem),
   policy: z.array(policyRecord).optional(),
+  discovery: z.number().optional(),
 });
 
 export async function readManifest(libDir: string): Promise<Manifest | undefined> {

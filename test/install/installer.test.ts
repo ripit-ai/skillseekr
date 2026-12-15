@@ -399,6 +399,33 @@ describe('blocked skills and installed-copy security', () => {
     expect(sec.blockedBy).toMatchObject({ kind: 'deny' });
   });
 
+  it('a block by content_hash of a skill nested in the installed copy blocks the copy', async () => {
+    const { src, ctx, proj } = await setup();
+    const skill = await mkSkill(src, 'a', { 'SKILL.md': '---\nname: a\n---\nhi', 'sub/b/SKILL.md': '---\nname: b\n---\nnested' });
+    await installSkill(skill, 'project', ctx);
+    const hash = (await contentHash(join(proj, '.claude/skills/a/sub/b'))).hash;
+    const policy: Policy = { trust: [], sources: [{ source: { kind: 'local', file: '/c' }, allow: {}, block: [{ content_hash: hash, reason: 'known bad', added: '2026-11-14' }] }] };
+    const sec = await securityOfInstalled(await installedOf(ctx, 'a'), withPolicy(catalogOf(skill), policy), ctx);
+    expect(sec).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' }, note: 'contains blocked skill a/sub/b' });
+  });
+
+  it('an installed copy with a SKILL.md nested more than 4 skills deep is blocked; a block 3 deep still applies', async () => {
+    const { src, ctx, proj } = await setup();
+    const deep: Record<string, string> = { 'SKILL.md': '---\nname: a\n---\nhi' };
+    let dir = 'x';
+    for (let i = 0; i < 5; i++) { deep[`${dir}/SKILL.md`] = '---\nname: x\n---\n'; dir += '/x'; }
+    await installSkill(await mkSkill(src, 'a', deep), 'project', ctx);
+    expect(await securityOfInstalled(await installedOf(ctx, 'a'), catalogOf(), ctx))
+      .toMatchObject({ status: 'blocked', blockedBy: { kind: 'scan', rules: ['integrity/nested-too-deep'] } });
+    const three: Record<string, string> = { 'SKILL.md': '---\nname: b\n---\nhi', 'x/SKILL.md': 'x', 'x/x/SKILL.md': 'x', 'x/x/x/SKILL.md': 'inner' };
+    const b = await mkSkill(src, 'b', three);
+    await installSkill(b, 'project', ctx);
+    const hash = (await contentHash(join(proj, '.claude/skills/b/x/x/x'))).hash;
+    const policy: Policy = { trust: [], sources: [{ source: { kind: 'local', file: '/c' }, allow: {}, block: [{ content_hash: hash, reason: 'known bad', added: '2026-11-14' }] }] };
+    expect(await securityOfInstalled(await installedOf(ctx, 'b'), withPolicy(catalogOf(b), policy), ctx))
+      .toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' }, note: 'contains blocked skill b/x/x/x' });
+  });
+
   it('never throws: an unreadable installed dir is blocked as unscannable', async () => {
     const { src, ctx } = await setup();
     await installSkill(await mkSkill(src, 'a'), 'project', ctx);

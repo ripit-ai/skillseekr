@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { printableLines } from '../printable.js';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -132,8 +133,9 @@ export async function main(argv: string[], deps: { ctx?: Ctx; io?: Io } = {}): P
     return 0;
   } catch (e) {
     if (e instanceof CommanderError) return e.exitCode === 0 ? 0 : 1;
-    if (e instanceof CliError) { io.err(`error: ${e.message}\n`); return e.code; }
-    io.err(`error: ${e instanceof Error ? e.message : String(e)}\n`);
+    // Messages can carry ids and names from registries: each line is printed with control characters as \xNN.
+    if (e instanceof CliError) { io.err(`error: ${printableLines(e.message)}\n`); return e.code; }
+    io.err(`error: ${printableLines(e instanceof Error ? e.message : String(e))}\n`);
     return 2;
   }
 }

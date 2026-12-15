@@ -8,7 +8,7 @@ import { scriptsPolicy, type ScriptsSource } from '../policy/scripts.js';
 import type { Policy } from '../policy/types.js';
 import { cachedScan } from '../scan/cache.js';
 import { qualityFindings, readSkillMd } from '../scan/quality.js';
-import { UNSCANNABLE_RULE, scanSkillDir, type Finding } from '../scan/scan.js';
+import { UNSCANNABLE_RULE, nestedTooDeep, scanSkillDir, withExecutables, type Finding } from '../scan/scan.js';
 import { SIGNATURE_FILE, verifySkillDir } from '../sign/sign.js';
 import type { Config, Problem, SourceEntry } from '../types.js';
 import { catalogFromManifest, readProblems } from './catalog.js';
@@ -31,7 +31,8 @@ function signatureFinding(r: { changed: string[]; error?: string }): Finding {
  * once) plus the honoured policy includes as of the last update. A manifest written before policy includes were
  * stored, with a policy include, gets a `policy/source-unavailable` error until the next update.
  */
-export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, m: Manifest): { policy: Policy; problems: Problem[] } {
+/** With no manifest (no library yet), only the local config's policy and allow_scripts. */
+export function policyFor(config: Pick<Config, 'path' | 'policy' | 'registries' | 'allowScripts'>, m: Pick<Manifest, 'policy' | 'includes'> = { policy: [], includes: [] }): { policy: Policy; problems: Problem[] } {
   const policy: Policy = {
     sources: [
       { source: { kind: 'local', file: config.path }, allow: config.policy.allow, block: config.policy.block },
@@ -63,14 +64,19 @@ export async function secureSkills(
     : [];
   const out: CatalogSkill[] = [];
   const verified = new Set<string>(); // ids whose signature checked out
+  const ids = new Set(skills.map((s) => s.id));
   // Ancestors sort before the skills nested in them, so an outer skill's signature is known before its nested ones.
   for (const s of [...skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const findings: Finding[] = [];
     let quality: Finding[] = [];
     let scripts: string[] = [];
     try {
-      const r = await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files));
+      const r = await withExecutables(await cachedScan(cacheDir, s.contentHash, () => scan(s.dir, s.files)), s.dir, s.files);
       findings.push(...r.findings);
+      // How many skills of this registry hold this one: ids are paths, so its ancestors are its id's prefixes.
+      let held = 0;
+      for (let i = s.id.indexOf('/'); i >= 0; i = s.id.indexOf('/', i + 1)) if (ids.has(s.id.slice(0, i))) held++;
+      findings.push(...nestedTooDeep(s.files, held));
       scripts = r.scripts;
       quality = await qualityFindings(s, await readSkillMd(s.dir), { http: entry.type === 'http' });
       // A nested skill with no signature of its own is covered by an outer skill whose signature checked out:

@@ -88,7 +88,7 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside up to 4 other skills. A deeper `SKILL.md` isn't indexed, and every skill that holds it is blocked (`integrity/nested-too-deep`), since block entries can't be checked against it |
 | `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth`, `allow_scripts` | A single skill. Only `SKILL.md` is fetched, so it can't carry scripts, references or assets (`quality/http-missing-files`) |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
@@ -103,11 +103,11 @@ A script is any of these, and the check fails closed:
 
 - a file named like one: `.sh .bash .zsh .py .js .mjs .cjs .ts .tsx .mts .cts .rb .pl .ps1 .psm1 .bat .cmd .php .lua .fish .ksh` (any case), `Makefile`, `justfile`, `.envrc`, `package.json` (any case);
 - an extensionless file other than `LICENSE`, `README`, `NOTICE`, `CHANGELOG`, `AUTHORS` or `COPYING`;
-- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set;
+- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set (except on filesystems where every file has it: Windows drives under WSL without the `metadata` mount option, and FAT, exFAT and NTFS mounts);
 - a file the skill runs through an interpreter (`bash tools/run.txt`);
 - a file that could not be read, and every file of a skill whose scan failed.
 
-Markdown files (`.md`, `.markdown`) are not scripts because of code blocks, the executable bit alone (WSL and Windows checkouts often set it on every file) or prose that names one after an interpreter. One that starts with `#!`, is an executable binary or can't be read still counts. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
+Markdown files (`.md`, `.markdown`) are not scripts because of code blocks, the executable bit alone (checkouts made on Windows often set it on every file) or prose that names one after an interpreter. One that starts with `#!`, is an executable binary or can't be read still counts. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
 
 A skill that contains a nested skill with scripts has those scripts too.
 
@@ -323,7 +323,7 @@ Targets: `text` is Markdown, frontmatter and every non-script text file; `script
 | `weak/broad-rm` | warning | script |
 | `weak/chmod-777` | warning | all |
 
-Other finding IDs: `integrity/unscannable-file` and `integrity/signature` (both critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). Warnings for the [Agent Skills spec](https://agentskills.io/specification): `quality/name-format` (1–64 characters of `a-z`, `0-9`, `-`; no leading, trailing or double `-`), `quality/description-too-long` (over 1,024), `quality/license-file-missing`, `quality/compatibility-invalid` (not text of 1–500 characters), `quality/metadata-invalid` (not a map of strings), `quality/allowed-tools-invalid`, `quality/skill-md-long` (over 500 lines or about 5,000 tokens), `quality/reference-chain` (a linked file that links on) and `quality/http-missing-files`. `validate <folder>` also checks skills nested in the folder. `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
+Other finding IDs: `integrity/unscannable-file`, `integrity/signature` and `integrity/nested-too-deep` (all critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). Warnings for the [Agent Skills spec](https://agentskills.io/specification): `quality/name-format` (1–64 characters of `a-z`, `0-9`, `-`; no leading, trailing or double `-`), `quality/description-too-long` (over 1,024), `quality/license-file-missing`, `quality/compatibility-invalid` (not text of 1–500 characters), `quality/metadata-invalid` (not a map of strings), `quality/allowed-tools-invalid`, `quality/skill-md-long` (over 500 lines or about 5,000 tokens), `quality/reference-chain` (a linked file that links on) and `quality/http-missing-files`. `validate <folder>` also checks skills nested in the folder. `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
 
 A weak-signal warning is dropped when a stronger rule matched the same line. Rules are ported from [skillyard](https://github.com/agentwik-labs/skillyard) (see [Credits](#credits)).
 

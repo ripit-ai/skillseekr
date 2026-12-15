@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdir, writeFile, symlink, cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { blockedReason, Catalog, type SkillRecord } from '../../src/catalog/catalog.js';
+import { findingLine } from '../../src/cli/output.js';
 import { discoverSkills, type DiscoveredSkill } from '../../src/catalog/discover.js';
 import type { ResolvedRegistry } from '../../src/resolve/resolve.js';
 import { CLEAN, type Security } from '../../src/policy/evaluate.js';
@@ -218,6 +219,21 @@ describe('Catalog security', () => {
     expect(blockedReason(blockedDeny)).toBe('a block entry (id bad) in the local config: posts env to a third party');
     const dotted: Security = { ...blockedDeny, blockedBy: { kind: 'deny', entry: { content_hash: `sha256:${'a'.repeat(64)}`, reason: 'Leaks tokens. ', added: '2026-11-14' }, source: { kind: 'include', name: 'corp', via: ['corp'], file: 'r.jsonc' } } };
     expect(blockedReason(dotted)).toBe(`a block entry (content_hash sha256:${'a'.repeat(64)}) in policy include "corp": Leaks tokens`);
+  });
+
+  it('blockedReason shows control characters in repo file names and reasons as \\xNN, never raw', () => {
+    const scripts: Security = { status: 'blocked', findings: [], blockedBy: { kind: 'scripts', files: ['scripts/\x1b]0;pwned\x07x.sh'] } };
+    expect(blockedReason(scripts)).toContain('scripts/\\x1b]0;pwned\\x07x.sh');
+    const scan: Security = { ...blockedScan, findings: [{ ...blockedScan.findings[1]!, file: 'a\x1b[2Jb.sh' }] };
+    expect(blockedReason(scan)).toBe('download-and-run/curl-pipe-shell in a\\x1b[2Jb.sh:3');
+    const deny: Security = { ...blockedDeny, blockedBy: { ...(blockedDeny.blockedBy as Extract<Security['blockedBy'], { kind: 'deny' }>), source: { kind: 'include', name: 'c\x9bx', via: ['c'], file: 'r' } } };
+    expect(blockedReason(deny)).toContain('policy include "c\\x9bx"');
+    for (const r of [scripts, scan, deny].map(blockedReason)) expect(r).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+  });
+
+  it('findingLine shows control characters in file names and messages as \\xNN', () => {
+    const line = findingLine({ rule: 'r', severity: 'warning', file: 'a\x1b[31m.md', line: 1, message: 'm\x07' });
+    expect(line).toBe('a\\x1b[31m.md:1 r m\\x07');
   });
 
   it('a blocked winner still hides the skill it replaced, and the override is recorded', () => {

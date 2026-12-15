@@ -41,12 +41,14 @@ function exists(target: string, files: Set<string>): boolean {
   return files.has(norm);
 }
 
-function brokenReferences(skillMd: string, files: string[]): Finding[] {
-  const known = new Set(files);
-  const out: Finding[] = [];
-  const lines = skillMd.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+/**
+ * The lines of a Markdown file outside its frontmatter (when `frontmatter`) and outside fenced code blocks, with
+ * their 0-based index. A fence closes only on a run of the same character, at least as long, with nothing after it.
+ */
+function* proseLines(text: string, frontmatter: boolean): Generator<[number, string]> {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   let start = 0;
-  if (lines[0]?.trim() === '---') {
+  if (frontmatter && lines[0]?.trim() === '---') {
     const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
     if (end > 0) start = end + 1;
   }
@@ -58,6 +60,22 @@ function brokenReferences(skillMd: string, files: string[]): Finding[] {
       continue;
     }
     if (open) { fence = open[1]; continue; }
+    yield [i, lines[i]!];
+  }
+}
+
+/**
+ * A Markdown link `[text](target "title")`, target in group 1. Every part is bounded (text 256, target 512, title
+ * 256, spaces 64), so each attempt does bounded work and a line costs linear time: unbounded parts made a long line
+ * of `[` or `](<` quadratic. Longer links than that aren't real ones.
+ */
+const linkRe = (prefix: string) =>
+  new RegExp(`${prefix}\\[[^\\]\\n]{0,256}\\]\\(\\s{0,64}(<[^>\\n]{0,512}>|[^)\\s]{1,512})(?:\\s{1,64}(?:"[^"\\n]{0,256}"|'[^'\\n]{0,256}'))?\\s{0,64}\\)`, 'g');
+
+function brokenReferences(skillMd: string, files: string[]): Finding[] {
+  const known = new Set(files);
+  const out: Finding[] = [];
+  for (const [i, line] of proseLines(skillMd, true)) {
     const seen = new Set<string>();
     const check = (raw: string) => {
       const target = localTarget(raw);
@@ -65,8 +83,8 @@ function brokenReferences(skillMd: string, files: string[]): Finding[] {
       seen.add(target);
       if (!exists(target, known)) out.push(warn('quality/broken-reference', i + 1, `SKILL.md refers to "${target}", which is not in the skill`));
     };
-    for (const m of lines[i]!.matchAll(/\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) check(m[1]!);
-    for (const m of lines[i]!.matchAll(/`([^`\n]+)`/g)) {
+    for (const m of line.matchAll(linkRe(''))) check(m[1]!);
+    for (const m of line.matchAll(/`([^`\n]+)`/g)) {
       for (const tok of m[1]!.split(/\s+/)) if (BACKTICK_PATH.test(tok)) check(tok);
     }
   }
@@ -84,7 +102,7 @@ const MAX_BODY_TOKENS = 5000; // estimated as characters / 4
 function lineTargets(line: string): string[] {
   const out: string[] = [];
   // Links only, not images (![alt](x.png)): an image is shown, not followed.
-  for (const m of line.matchAll(/(?<!!)\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) {
+  for (const m of line.matchAll(linkRe('(?<!!)'))) {
     const t = localTarget(m[1]!);
     if (t !== undefined) out.push(t);
   }
@@ -103,7 +121,10 @@ function specFindings(data: Record<string, unknown>, files: Set<string>, skillMd
   }
   if (typeof data.license === 'string') {
     const first = data.license.trim().split(/\s+/)[0] ?? '';
-    const path = first.replace(/[.,;:]+$/, '');
+    // Trailing punctuation off by a loop: /[.,;:]+$/ is quadratic on a long run of dots.
+    let end = first.length;
+    while (end > 0 && '.,;:'.includes(first[end - 1]!)) end--;
+    const path = first.slice(0, end);
     // File-like = ends in a letter extension (LICENSE.txt, docs/terms.md); SPDX ids like Apache-2.0 or MIT/Apache-2.0 don't.
     if (/\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !files.has(posix.normalize(path.replace(/^(\.\/)+/, '')))) {
       out.push(warn('quality/license-file-missing', 1, `license refers to "${path}", which is not in the skill`));
@@ -141,7 +162,7 @@ function specFindings(data: Record<string, unknown>, files: Set<string>, skillMd
 /** Markdown files that SKILL.md links to, which link on to further files in the skill (spec: keep references one level deep). */
 async function referenceChains(dir: string, skillMd: string, files: Set<string>): Promise<Finding[]> {
   const linked = new Set<string>();
-  for (const line of skillMd.split(/\r\n|\r|\n/)) {
+  for (const [, line] of proseLines(skillMd, true)) {
     for (const t of lineTargets(line)) {
       const norm = posix.normalize(t.replace(/^(\.\/)+/, ''));
       if (/\.md$/i.test(norm) && files.has(norm) && norm !== 'SKILL.md') linked.add(norm);
@@ -155,18 +176,15 @@ async function referenceChains(dir: string, skillMd: string, files: Set<string>)
       if (!st.isFile() || st.size > MAX_FILE_BYTES) continue;
       text = await readFile(join(dir, ...md.split('/')), 'utf8');
     } catch { continue; }
-    const lines = text.split(/\r\n|\r|\n/);
-    let fence: string | undefined;
-    const hit = lines.findIndex((l) => {
-      const open = /^ {0,3}(`{3,}|~{3,})/.exec(l);
-      if (fence !== undefined) { if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length) fence = undefined; return false; }
-      if (open) { fence = open[1]; return false; }
-      return lineTargets(l).some((t) => {
+    let hit = -1;
+    for (const [i, l] of proseLines(text, false)) {
+      const chains = lineTargets(l).some((t) => {
         const r = posix.normalize(posix.join(posix.dirname(md), t));
         // A link back to SKILL.md or to itself is navigation, not a deeper reference.
         return !r.startsWith('../') && files.has(r) && r !== md && r !== 'SKILL.md';
       });
-    });
+      if (chains) { hit = i; break; }
+    }
     if (hit >= 0) {
       out.push({ rule: 'quality/reference-chain', severity: 'warning', file: md, line: hit + 1, message: `${md} links on to another file; the spec recommends keeping references one level deep from SKILL.md` });
     }
