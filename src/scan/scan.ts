@@ -18,9 +18,10 @@ const SHEBANG = /^(?:\xEF\xBB\xBF)?\s*#!/;
 const RUNNABLE_EXT = /\.(?:bat|cmd|php|lua|tsx|mts|cts|fish|ksh|psm1)$/i;
 const RUNNABLE_NAME = /(?:^|\/)(?:makefile|gnumakefile|\.envrc|\.?justfile|package\.json)$/i;
 /**
- * Markdown is never a script for allow_scripts: not for its code blocks, a #! first line, the executable bit (WSL and
- * Windows checkouts set it on everything), or prose that names it after an interpreter. The scan rules still read it,
- * with the script rules too when the skill runs it through an interpreter. An unreadable one still counts (fails closed).
+ * Markdown is not a script for allow_scripts because of its code blocks, the executable bit alone (WSL and Windows
+ * checkouts set it on everything), or prose that names it after an interpreter. The scan rules still read it, with the
+ * script rules too when the skill runs it through an interpreter. One that starts with #!, is an executable binary or
+ * can't be read is still a script: real markdown never does the first two.
  */
 const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Executable binaries: ELF, PE (MZ), Mach-O (both byte orders, 32/64-bit) and fat Mach-O. */
@@ -240,7 +241,6 @@ class SkillScan {
   /** By name, then by its first bytes: a #! line or an executable binary. `head` may be just the start of the file. */
   noteContent(file: string, head: Buffer): void {
     this.noteNamed(file);
-    if (MARKDOWN.test(file)) return;
     if (SHEBANG.test(head.subarray(0, 64).toString('latin1')) || isBinaryExecutable(head)) this.scripts.add(file);
   }
 

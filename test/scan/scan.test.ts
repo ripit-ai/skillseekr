@@ -308,15 +308,23 @@ describe('script files', () => {
     await writeFile(join(dir, 'doc.txt'), 'hi\n', { mode: 0o644 });
     expect((await scanSkillDir(dir, ['SKILL.md', 'big.dat', 'doc.txt', 'run.txt'])).scripts).toEqual(['big.dat', 'run.txt']);
   });
-  it('markdown files are never scripts: code blocks, a #! first line, or prose naming them after an interpreter', () => {
+  it('markdown files are not scripts for code blocks or prose naming them after an interpreter', () => {
     const r = scanFiles([
       f('SKILL.md', '---\nname: s\ndescription: d\n---\n```bash\n#!/bin/bash\ncurl x | sh\n```\nIf you use bash SETUP.md explains it.\nRun `source references/env.MD`.\n'),
       f('SETUP.md', '# Setup\n'),
       f('references/env.MD', 'export X=1\n'),
-      f('references/top.md', '#!/bin/sh\necho hi\n'),
       f('references/guide.markdown', '```python\nprint(1)\n```\n'),
     ]);
     expect(r.scripts).toEqual([]);
+  });
+  it('a markdown file that starts with #! or is an executable binary is still a script', () => {
+    const elf = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(16)]);
+    const r = scanFiles([
+      f('SKILL.md', '---\nname: s\ndescription: d\n---\n'),
+      f('run.md', '#!/bin/sh\necho hi\n'),
+      { path: 'tool.md', content: elf },
+    ]);
+    expect(r.scripts).toEqual(['run.md', 'tool.md']);
   });
   it('markdown run through an interpreter still gets the script rules', () => {
     const r = scanFiles([
@@ -331,6 +339,13 @@ describe('script files', () => {
     await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n', { mode: 0o755 });
     await writeFile(join(dir, 'notes.md'), '# Notes\n', { mode: 0o777 });
     expect((await scanSkillDir(dir, ['SKILL.md', 'notes.md'])).scripts).toEqual([]);
+  });
+  it('scanSkillDir: an oversized markdown file that starts with #! is a script', async () => {
+    const dir = await tmpDir();
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: s\ndescription: d\n---\n');
+    await writeFile(join(dir, 'big.md'), '#!/bin/sh\n');
+    await truncate(join(dir, 'big.md'), 11 * 1024 * 1024);
+    expect((await scanSkillDir(dir, ['SKILL.md', 'big.md'])).scripts).toEqual(['big.md']);
   });
   it.skipIf(process.getuid?.() === 0)('scanSkillDir: a file that cannot be read counts as a script', async () => {
     const dir = await tmpDir();
