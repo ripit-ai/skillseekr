@@ -88,7 +88,7 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside up to 4 other skills (deeper ones stay files of the skills that hold them) |
 | `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth`, `allow_scripts` | A single skill. Only `SKILL.md` is fetched, so it can't carry scripts, references or assets (`quality/http-missing-files`) |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |

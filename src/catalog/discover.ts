@@ -53,6 +53,9 @@ const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * including folders inside another skill (the outer skill's files still include them).
  * Never follows symlinks; never throws for bad input.
  */
+/** A skill may sit inside at most this many other skills (a/b/c/d/e: e is inside 4). */
+export const MAX_NESTED_SKILLS = 4;
+
 export async function discoverSkills(treeRoot: string, skillsDir: string): Promise<DiscoveredSkill[]> {
   const norm = skillsDir.replace(/\\/g, '/');
   // Leading/trailing slashes are stripped (the path stays under treeRoot); drive-letter paths are refused.
@@ -73,26 +76,32 @@ export async function discoverSkills(treeRoot: string, skillsDir: string): Promi
   }
 
   const found: DiscoveredSkill[] = [];
-  async function walk(abs: string, rel: string): Promise<void> {
+  /** skills: how many skills hold this folder (0 above the first). */
+  async function walk(abs: string, rel: string, skills: number): Promise<void> {
     let entries;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch {
       return; // unreadable or vanished directory: skip it, keep going
     }
+    let held = skills;
     if (rel !== '' && entries.some((e) => e.isFile() && e.name === 'SKILL.md')) {
       try {
         found.push(await build(abs, rel));
       } catch {
         // unreadable SKILL.md or file vanished mid-walk: skip this skill
       }
+      held++;
+      // Each skill hashes and lists every file below it, so depth multiplies the work: past the limit, deeper
+      // SKILL.md folders stay files of the skills that hold them (listed, hashed and scanned with them).
+      if (held > MAX_NESTED_SKILLS) return;
       // keep walking: a skill folder may hold more skills, each indexed by its own path
     }
     for (const e of entries) {
-      if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name);
+      if (e.isDirectory()) await walk(join(abs, e.name), rel ? `${rel}/${e.name}` : e.name, held);
     }
   }
-  await walk(root, '');
+  await walk(root, '', 0);
   return found.sort((a, b) => byCodeUnit(a.id, b.id));
 }
 
