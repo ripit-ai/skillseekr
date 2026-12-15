@@ -74,6 +74,10 @@ const ref = z.object({ registry: z.string(), via: z.array(z.string()) });
 const skill = z.object({
   id: z.string(), name: z.string(), description: z.string(), dir: relPath,
   files: z.array(z.string()), contentHash: z.string(), warnings: z.array(z.string()),
+  fields: z.object({
+    license: z.string().optional(), compatibility: z.string().optional(),
+    metadata: z.record(z.string(), z.string()).optional(), allowedTools: z.union([z.string(), z.array(z.string())]).optional(),
+  }).optional(),
 });
 const hash = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const allowEntry = z.object({ content_hash: hash, rules: z.array(z.string()), reason: z.string(), added: z.string() });

@@ -59,6 +59,9 @@ export function registerAllow(program: Command, cli: Cli): void {
       const skill = lookupOrThrow(catalog, id);
       const sec = skill.security;
       if (sec.status === 'blocked' && sec.blockedBy?.kind === 'deny') throw new CliError('blocked by a deny entry; allow cannot lift it');
+      if (sec.status === 'blocked' && sec.blockedBy?.kind === 'scripts') {
+        throw new CliError(`${skill.id} is blocked because it has scripts (${sec.blockedBy.files.join(', ')}); allow cannot lift that. Set allow_scripts for this repo or skill in your config`);
+      }
       if (sec.status !== 'blocked' || sec.blockedBy?.kind !== 'scan') throw new CliError(`${skill.id}: nothing to allow (not blocked by the scanner)`);
       const criticals = sec.findings.filter((f) => f.severity === 'critical');
       const rules = [...new Set(criticals.map((f) => f.rule))].sort();

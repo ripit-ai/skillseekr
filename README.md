@@ -88,12 +88,46 @@ Any command also takes `--config <path>` for one run.
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`; skills may be nested at any depth |
-| `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth` | A single skill |
+| `github` | `owner`, `repo`, `skills_dir` (`""` = repo root), `ref`, optional `description`, `instructions`, `auth`, `allow_scripts`, `max_download_mb` | A repo of skills. A folder is a skill if it directly contains `SKILL.md`, at any depth, including inside another skill |
+| `http` | `url` (direct link to a `SKILL.md`), `skill_name`, optional `description`, `instructions`, `auth`, `allow_scripts` | A single skill. Only `SKILL.md` is fetched, so it can't carry scripts, references or assets (`quality/http-missing-files`) |
 | `github-registry` | `owner`, `repo`, `ref`, optional `path` (default `registries.jsonc`), `description`, `auth`, `policy` | A JSONC registries file in a repo, listing more registries |
 | `http-registry` | `url` (direct link to the file), optional `description`, `auth`, `policy` | The same, at a URL |
 
 `github` and `http` are the skills-mcp types, unchanged. (`cache_enabled` on an entry is still accepted for skills-mcp compatibility and ignored.) The two `*-registry` types are the includes. Includes nest up to 5 levels deep (the local config is level 0). Loops are skipped and reported.
+
+### Scripts (`allow_scripts`)
+
+**Skills with scripts are off by default.** A skill with any script file is blocked (`blockedBy.kind: "scripts"`): left out of search, refused by `get_skill`, `read_skill_file` and install, and listed by `doctor`. Installed copies with scripts show as blocked in `list` and `doctor`; they are not deleted. `skillseekr scan` marks skills that have scripts.
+
+A script is any of these, and the check fails closed:
+
+- a file named like one: `.sh .bash .zsh .py .js .mjs .cjs .ts .tsx .mts .cts .rb .pl .ps1 .psm1 .bat .cmd .php .lua .fish .ksh` (any case), `Makefile`, `justfile`, `.envrc`, `package.json` (any case);
+- an extensionless file other than `LICENSE`, `README`, `NOTICE`, `CHANGELOG`, `AUTHORS` or `COPYING`;
+- a file starting with `#!`, an ELF, PE or Mach-O binary, or a file with the executable bit set;
+- a file the skill runs through an interpreter (`bash tools/run.txt`);
+- a file that could not be read, and every file of a skill whose scan failed.
+
+Markdown files (`.md`, `.markdown`) are not scripts because of code blocks, the executable bit alone (WSL and Windows checkouts often set it on every file) or prose that names one after an interpreter. One that starts with `#!`, is an executable binary or can't be read still counts. The scan still checks them, with the script rules too when the skill runs one through an interpreter.
+
+A skill that contains a nested skill with scripts has those scripts too.
+
+Allow them in your local config, at the top level or on a `github`/`http` entry:
+
+```jsonc
+{
+  "allow_scripts": ["pdf-forms"],   // true, false (default) or a list of skill IDs
+  "registries": {
+    "team": { "type": "github", "owner": "acme", "repo": "skills", "skills_dir": "skills", "ref": "main",
+              "allow_scripts": true }  // this registry's own setting beats the top-level one
+  }
+}
+```
+
+- **An entry's setting applies only to that registry, as your local config defines it.** A registry that comes from an included file uses the top-level value, even when it points at the same repo (at another ref, say): a shared file can never borrow an allowance you gave one of your own entries.
+- **The top-level value applies to every registry, included ones too.** `"allow_scripts": true` allows scripts from every registry you include, and a top-level list allows those skill IDs from any registry. A skill from an included registry can share an ID with the one you meant. To allow scripts from one source only, set `allow_scripts` on your own entry for it instead.
+- **In an included registries file `allow_scripts` is ignored,** with the warning `config/untrusted-allow-scripts`: whoever writes a shared file must not decide what code runs on your machine.
+- **A change takes effect on the next catalog load,** without an update.
+- **A `block` entry and critical scan findings come first:** a skill they block is reported for them, and an `allow` entry that lifts a scan block does not lift the scripts block.
 
 `policy: true` only counts on entries in your local config (it is ignored inside included files). A policy include's own top-level `block` and `allow` are honoured (see [Security](#security)).
 
@@ -157,7 +191,7 @@ skillseekr keeps the skills it knows about in a local library. It changes only w
 1. Entries are walked in file order. An include is replaced by the registries in its file, depth first.
 2. The result is one flat list of `github` and `http` registries.
 3. Two registries with the same name: the last one wins.
-4. Skills are indexed per registry. A skill ID is its slash-separated path relative to `skills_dir` (for `http`, the `skill_name`). A nested skill folder inside another skill folder is not indexed separately.
+4. Skills are indexed per registry. A skill ID is its slash-separated path relative to `skills_dir` (for `http`, the `skill_name`). A skill folder inside another skill folder is indexed as its own skill; the outer skill still includes its files.
 5. Two skills with the same ID: the later registry wins. Same name at different paths are different skills.
 
 Every override is recorded. All of them (registry-name and skill-ID overrides) are shown by `registries`, `doctor` and the `list_registries` tool; a skill's own override (what it replaced) is shown by `search`, `show` and the `search_skills` and `get_skill` tools. Every skill also carries `via`, the chain of entry names from your config down to its registry, for example `ripit-ai → data-team → data-skills`, shown by `search`, `show`, `list`, `outdated` and the `search_skills`, `get_skill` and `list_installed` tools. Since later entries win, put personal registries after the org entry to override org skills, or before it to let the org win.
@@ -201,8 +235,8 @@ Agents get exactly these tools from `skillseekr mcp`:
 
 | Tool | Input | Use |
 |---|---|---|
-| `search_skills` | `query`, optional `limit` | Find skills (metadata only) |
-| `get_skill` | `skill` (ID or unique name) | `SKILL.md` body, file list, library folder path, registry, `via`, overrides. A `SKILL.md` over 1 MB comes back as `skillMd: {kind: "too_large", size, path}` instead of `body`. Installs nothing |
+| `search_skills` | `query`, optional `limit` | Find skills (metadata only, with `compatibility` when the skill declares it) |
+| `get_skill` | `skill` (ID or unique name) | `SKILL.md` body, file list, library folder path, registry, `via`, overrides, and the frontmatter's `license`, `compatibility`, `metadata` and `allowedTools` when present. A `SKILL.md` over 1 MB comes back as `skillMd: {kind: "too_large", size, path}` instead of `body`. Installs nothing |
 | `read_skill_file` | `skill`, `path` | A supporting file. `..`, absolute paths and symlinks are refused; large or binary files return metadata |
 | `install_skill` | `skill`, optional `scope` (`project` or `user`) | Install, only when the user asks or agrees. Returns the install folders and the tools that will load it (all three for `project`) |
 | `list_installed` | optional `scope` | Installed skills with `registry`, `via`, status, `security`, and `allowedBy`/`allowedRules` for an allowed copy |
@@ -230,7 +264,7 @@ Security labels in results:
 }
 ```
 
-  For a `block` entry, `blockedBy.kind` is `deny`, `findings` may be empty, and a `reason` field carries the entry's reason.
+  For a `block` entry, `blockedBy.kind` is `deny`, `findings` may be empty, and a `reason` field carries the entry's reason. For a skill blocked by `allow_scripts`, `blockedBy` is `{ kind: "scripts", files: [...] }` (up to 5 files).
 
 ## Offline and stale behaviour
 
@@ -289,7 +323,7 @@ Targets: `text` is Markdown, frontmatter and every non-script text file; `script
 | `weak/broad-rm` | warning | script |
 | `weak/chmod-777` | warning | all |
 
-Other finding IDs: `integrity/unscannable-file` and `integrity/signature` (both critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
+Other finding IDs: `integrity/unscannable-file` and `integrity/signature` (both critical, never downgraded), and the quality warnings `quality/description-missing`, `quality/description-short`, `quality/description-no-trigger`, `quality/description-hijack`, `quality/broken-reference`, `quality/oversized-file` (over 1 MB) and `quality/oversized-skill` (over 12 MB in total). Warnings for the [Agent Skills spec](https://agentskills.io/specification): `quality/name-format` (1–64 characters of `a-z`, `0-9`, `-`; no leading, trailing or double `-`), `quality/description-too-long` (over 1,024), `quality/license-file-missing`, `quality/compatibility-invalid` (not text of 1–500 characters), `quality/metadata-invalid` (not a map of strings), `quality/allowed-tools-invalid`, `quality/skill-md-long` (over 500 lines or about 5,000 tokens), `quality/reference-chain` (a linked file that links on) and `quality/http-missing-files`. `validate <folder>` also checks skills nested in the folder. `doctor` also reports near-duplicate descriptions across the catalog. `download-and-run/instructed` is a warning, not a block: a skill that tells the agent to run `curl … | sh` is surfaced without blocking it.
 
 A weak-signal warning is dropped when a stronger rule matched the same line. Rules are ported from [skillyard](https://github.com/agentwik-labs/skillyard) (see [Credits](#credits)).
 
@@ -345,6 +379,7 @@ All three live in your local config, next to `registries`:
 | `allow` | the same two places | every other included file (`policy/ignored-allow`) |
 | `trust` | your local config only | every included file, policy or not (`policy/ignored-trust`) |
 
+- **A block follows nesting.** A skill's folder ships the skills nested in it, so a block entry (by ID or by content hash) on a skill also blocks the skills nested inside it and the skills that contain it. Blocking `a/examples/b` blocks `a` too.
 - **`block` beats everything.** No `allow`, flag or `--force` lifts it; remove the entry where it was added. A change to `allow`, `block` or `trust` in your local config takes effect on the next catalog load, without an update (and does not make `doctor` report the config as changed). A change in a policy include takes effect at the next `skillseekr update`, which stores the include's entries in the library. `skillseekr block <id> --reason …` needs no confirmation.
 - **`allow` is tied to content.** It applies only when `content_hash` equals the skill's current hash and `rules` covers every critical rule found. After any update the skill is scanned fresh, and blocked again if it still trips a critical rule. `skillseekr allow <id>` shows every finding, then asks you to type the skill ID (`--yes` for scripts). Allowed skills are labelled `allowed by user` (or the include's name). `doctor` lists every local `allow` with its date.
 - **No MCP tool creates, changes or removes `allow`, `block` or `trust`.** A prompt-injected agent cannot unblock a skill. (An agent with file-write access could edit the config by hand, which is why `doctor` lists the entries.)
@@ -360,6 +395,8 @@ skillseekr setup --trust ripit-ai=ed25519:…  # on each machine that should che
 ```
 
 The signature is ed25519 over the sorted list of each file's path and SHA-256, stored as `.skillseekr-signature.json` in the skill folder (it and `.skillseekr.json` are not part of the list). For a skill from a `github` registry whose `owner` (case-insensitive) has a trusted key, a missing or invalid signature, a signature by another key, or a changed byte is the critical finding `integrity/signature`. Only a content-tied `allow` overrides it. Owners without a trusted key are not checked. To rotate, list several keys for the owner and remove the old one later.
+
+A skill nested inside a signed skill needs no signature of its own: the outer signature covers its files. If a nested skill has its own signature file, it is checked against that file instead. Sign such nested skills before the outer skill, because signing a nested skill adds a file inside the outer one and changes what the outer signature must cover.
 
 ### Commands
 

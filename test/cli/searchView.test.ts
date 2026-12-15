@@ -15,6 +15,10 @@ describe('renderBlocks', () => {
     expect(renderBlocks([hit()], plain)).toEqual([' 1  pdf-forms  acme  clean\n    Fill in PDF forms\n    → skillseekr install pdf-forms\n\n']);
   });
 
+  it('a hit with compatibility shows it under the description', () => {
+    expect(renderBlocks([hit({ compatibility: 'Needs network access' })], plain)).toEqual([' 1  pdf-forms  acme  clean\n    Fill in PDF forms\n    needs: Needs network access\n    → skillseekr install pdf-forms\n\n']);
+  });
+
   it('status text: warned (N) and allowed by <label>', () => {
     const [w, a] = renderBlocks([
       hit({ id: 'w', security: { status: 'warned', warnings: 2 } }),

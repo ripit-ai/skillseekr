@@ -137,6 +137,39 @@ describe('mcp server', () => {
     expect(missing).toMatchObject({ isError: true, data: { error: 'not-found' } });
   });
 
+  it('a skill nested inside another is found by search and returned by get_skill under its own id', async () => {
+    const s = await setup({
+      repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: {
+        'skills/outer/SKILL.md': skill('outer', 'OUTER BODY'), 'skills/outer/examples/zebra/SKILL.md': skill('zebra', 'ZEBRA BODY'),
+      } } } },
+      registries: { one: gh('one') },
+    });
+    const search = await s.call('search_skills', { query: 'zebra' });
+    expect(search.data.results.map((r: { id: string }) => r.id)).toEqual(['outer/examples/zebra']);
+    const got = await s.call('get_skill', { skill: 'zebra' });
+    expect(got.data).toMatchObject({ id: 'outer/examples/zebra', name: 'zebra' });
+    expect(got.data.body).toContain('ZEBRA BODY');
+    expect((await s.call('get_skill', { skill: 'outer' })).data.files).toContain('examples/zebra/SKILL.md');
+  });
+
+  it('get_skill and search_skills return the optional spec fields', async () => {
+    const md = '---\nname: fielded\ndescription: fielded helps with fielded tasks\nlicense: MIT\ncompatibility: Claude Code only\nmetadata:\n  owner: team\nallowed-tools: Read\n---\nbody\n';
+    const s = await setup({ repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/fielded/SKILL.md': md, 'skills/plain/SKILL.md': skill('plain') } } } }, registries: { one: gh('one') } });
+    const got = await s.call('get_skill', { skill: 'fielded' });
+    expect(got.data).toMatchObject({ license: 'MIT', compatibility: 'Claude Code only', metadata: { owner: 'team' }, allowedTools: 'Read' });
+    expect((await s.call('search_skills', { query: 'fielded' })).data.results[0]).toMatchObject({ id: 'fielded', compatibility: 'Claude Code only' });
+    const plain = await s.call('get_skill', { skill: 'plain' });
+    expect(plain.data).not.toHaveProperty('compatibility');
+    expect((await s.call('search_skills', { query: 'plain' })).data.results[0]).not.toHaveProperty('compatibility');
+  });
+
+  it('a skill blocked for scripts is refused with a reason saying how to allow it', async () => {
+    const s = await setup({ repos: { 'o/one': { refs: { main: SHA }, commits: { [SHA]: { 'skills/sc/SKILL.md': skill('sc'), 'skills/sc/scripts/run.py': 'print(1)\n' } } } }, registries: { one: gh('one') } });
+    const got = await s.call('get_skill', { skill: 'sc' });
+    expect(got).toMatchObject({ isError: true, data: { error: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } } });
+    expect(got.data.reason).toContain('allow_scripts');
+  });
+
   it('P2-R20: get_skill returns quality findings apart from security.warnings', async () => {
     const s = await setup(fixture());
     const got = await s.call('get_skill', { skill: 'alpha' });
@@ -337,7 +370,8 @@ describe('mcp server', () => {
     });
 
     it('P2-5: a warned skill carries security.warnings in search and get_skill; an allowed one carries allowedBy and allowedRules', async () => {
-      const s = await setup({ repos: secRepos(), registries: { one: gh('one') } });
+      // allow_scripts: the allowed skill's finding is in a script; this test is about warned and allowed verdicts.
+      const s = await setup({ repos: secRepos(), registries: { one: { ...gh('one'), allow_scripts: true } } });
       const hit = (await s.call('search_skills', { query: 'warn' })).data.results.find((h: { id: string }) => h.id === 'warn');
       expect(hit.security.status).toBe('warned');
       expect(hit.security.warnings).toBeGreaterThan(0);
@@ -347,7 +381,7 @@ describe('mcp server', () => {
       expect(got.data.security).not.toHaveProperty('allowedBy');
 
       const hash = (await createEngine(s.ctx).catalog()).byId('bad')!.contentHash;
-      await writeConfig(s.dir, { allow: { bad: { content_hash: hash, rules: ['download-and-run/curl-pipe-shell'], reason: 'reviewed', added: '2026-11-14' } } });
+      await writeConfig(s.dir, { allow_scripts: true, allow: { bad: { content_hash: hash, rules: ['download-and-run/curl-pipe-shell'], reason: 'reviewed', added: '2026-11-14' } } });
       const allowed = await s.call('get_skill', { skill: 'bad' });
       expect(allowed.isError).toBe(false);
       expect(allowed.data.security).toMatchObject({ status: 'allowed', allowedBy: 'user', allowedRules: ['download-and-run/curl-pipe-shell'] });

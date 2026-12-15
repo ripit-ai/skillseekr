@@ -22,6 +22,24 @@ describe('evaluate', () => {
     expect(evaluate(skill, w, pol())).toEqual({ status: 'warned', findings: w });
   });
 
+  it('an id block covers skills nested under that id, and the skills that contain it', () => {
+    const p = pol({ source: local, block: [{ id: 'o/skill', reason: 'r', added: '2026-11-14' }] });
+    expect(evaluate({ id: 'o/skill/ex/b', contentHash: H2 }, [], p)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    expect(evaluate({ id: 'o', contentHash: H2 }, [], p)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'deny' } });
+    expect(evaluate({ id: 'o/skill-two', contentHash: H2 }, [], p).status).toBe('clean');
+    expect(evaluate({ id: 'o/ski', contentHash: H2 }, [], p).status).toBe('clean');
+  });
+
+  it('scripts: blocked unless allow_scripts allows them; an unknown source uses the top-level value', () => {
+    const base = pol();
+    expect(evaluate(skill, [], base, ['scripts/a.py'])).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/a.py'] } });
+    expect(evaluate(skill, [], base, [])).toEqual({ status: 'clean', findings: [] });
+    const listed: Policy = { ...base, scripts: { global: ['o/skill'], local: [] } };
+    expect(evaluate(skill, [], listed, ['scripts/a.py']).status).toBe('clean');
+    const many = Array.from({ length: 8 }, (_, i) => `s${i}.py`);
+    expect((evaluate(skill, [], base, many).blockedBy as { files: string[] }).files).toHaveLength(5);
+  });
+
   it('CLEAN is frozen', () => {
     expect(CLEAN).toEqual({ status: 'clean', findings: [] });
     expect(Object.isFrozen(CLEAN)).toBe(true);

@@ -41,8 +41,44 @@ describe('discoverSkills', () => {
     expect(await ids(root, 'skills/my-skill/SKILL.md')).toEqual([]);
     expect(await ids(join(FX, 'does-not-exist'), 'skills')).toEqual([]);
   });
-  it('nested SKILL.md inside a skill is pruned (shallowest wins)', async () => {
-    expect(await ids(join(FX, 'bundled'), 'skills')).toEqual(['outer']);
+  it('a skill nested inside a skill is indexed too', async () => {
+    expect(await ids(join(FX, 'bundled'), 'skills')).toEqual(['outer', 'outer/references/example']);
+  });
+  it('the parent still lists and hashes the nested files', async () => {
+    const [outer] = await discoverSkills(join(FX, 'bundled'), 'skills');
+    expect(outer!.id).toBe('outer');
+    expect(outer!.files).toContain('references/example/SKILL.md');
+  });
+  it.skipIf(process.getuid?.() === 0)('an unreadable nested SKILL.md skips its skill and the outer one, not siblings', async () => {
+    const root = await tmpDir();
+    await put(root, 's/p/SKILL.md', skillMd('p'));
+    await put(root, 's/p/x/c/SKILL.md', skillMd('c'));
+    await put(root, 's/sib/SKILL.md', skillMd('sib'));
+    await chmod(join(root, 's/p/x/c/SKILL.md'), 0o000);
+    try { expect(await ids(root, 's')).toEqual(['sib']); } finally { await chmod(join(root, 's/p/x/c/SKILL.md'), 0o600); }
+  });
+  it('optional spec fields are read into fields; badly typed ones are left out', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/f/SKILL.md', '---\nname: f\ndescription: d\nlicense: Apache-2.0\ncompatibility: Needs network access\nmetadata:\n  version: "1.0"\nallowed-tools: Bash(git:*) Read\n---\n');
+    await put(root, 'skills/g/SKILL.md', '---\nname: g\ndescription: d\nmetadata:\n  a: 1\ncompatibility: 5\n---\n');
+    await put(root, 'skills/h/SKILL.md', skillMd('h'));
+    const [f, g, h] = await discoverSkills(root, 'skills');
+    expect(f!.fields).toEqual({ license: 'Apache-2.0', compatibility: 'Needs network access', metadata: { version: '1.0' }, allowedTools: 'Bash(git:*) Read' });
+    expect(g!.fields).toBeUndefined();
+    expect(h!.fields).toBeUndefined();
+  });
+  it('compatibility is stored at most 500 characters long', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/c/SKILL.md', `---\nname: c\ndescription: d\ncompatibility: ${'x'.repeat(900)}\n---\n`);
+    const [c] = await discoverSkills(root, 'skills');
+    expect(c!.fields!.compatibility).toHaveLength(500);
+  });
+  it('three levels of nesting', async () => {
+    const root = await tmpDir();
+    await put(root, 'skills/a/SKILL.md', skillMd('a'));
+    await put(root, 'skills/a/b/SKILL.md', skillMd('b'));
+    await put(root, 'skills/a/b/c/SKILL.md', skillMd('c'));
+    expect(await ids(root, 'skills')).toEqual(['a', 'a/b', 'a/b/c']);
   });
   it('SKILL.md at skills_dir itself is not a skill', async () => {
     expect(await ids(join(FX, 'rootskill'), 'skills')).toEqual(['real']);

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseTree, getNodeValue, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
-import type { Auth, Config, Problem, RegistriesFile, RegistryEntry } from '../types.js';
+import type { AllowScripts, Auth, Config, Problem, RegistriesFile, RegistryEntry } from '../types.js';
 import type { Ctx } from '../context.js';
 import { parsePolicy } from '../policy/parse.js';
 import { emptyPolicyBlock as emptyPolicy } from '../policy/types.js';
@@ -17,15 +17,17 @@ const authSchema = z.discriminatedUnion('type', [
 const authField = authSchema.default({ type: 'none' }) as z.ZodType<Auth>;
 const common = { auth: authField, cache_enabled: z.boolean().default(true), description: z.string().optional() };
 
+const allowScriptsSchema = z.union([z.boolean(), z.array(z.string().min(1))]);
+
 const entrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('github'), owner: z.string().min(1), repo: z.string().min(1),
-    skills_dir: z.string(), ref: z.string().min(1), instructions: z.string().optional(),
+    skills_dir: z.string(), ref: z.string().min(1), instructions: z.string().optional(), allow_scripts: allowScriptsSchema.optional(),
     max_download_mb: z.number().int().min(1).max(2048).optional(), ...common,
   }),
   z.object({
     type: z.literal('http'), url: z.string().min(1), skill_name: z.string().min(1),
-    instructions: z.string().optional(), ...common,
+    instructions: z.string().optional(), allow_scripts: allowScriptsSchema.optional(), ...common,
   }),
   z.object({
     type: z.literal('github-registry'), owner: z.string().min(1), repo: z.string().min(1),
@@ -72,11 +74,32 @@ export function parseRegistriesFile(text: string, opts: { file: string; isLocalC
 function parseInternal(text: string, opts: { file: string; isLocalConfig: boolean }): { root?: Node; file: RegistriesFile } {
   const { root, problems } = parseRoot(text, opts.file);
   if (!root) return { file: { registries: [], problems, policy: emptyPolicy() } };
+  const allowScripts = parseAllowScripts(root, problems, opts);
   const f = parseRegistries(root, problems, opts);
+  if (allowScripts !== undefined) f.allowScripts = allowScripts;
   const pol = parsePolicy(root, opts.file);
   f.problems.push(...pol.problems);
   f.policy = pol.policy;
   return { root, file: f };
+}
+
+const untrustedAllowScripts = (file: string, registry?: string): Problem => ({
+  level: 'warning', code: 'config/untrusted-allow-scripts', file, ...(registry !== undefined && { registry }),
+  message: `${file}: allow_scripts${registry !== undefined ? ` on registry "${registry}"` : ''} is ignored in an included registries file; set it in your local config`,
+});
+
+/** Top-level allow_scripts: honoured only in the local config. */
+function parseAllowScripts(root: Node, problems: Problem[], opts: { file: string; isLocalConfig: boolean }): AllowScripts | undefined {
+  if (root.type !== 'object') return undefined;
+  const node = child(root, 'allow_scripts');
+  if (!node) return undefined;
+  if (!opts.isLocalConfig) { problems.push(untrustedAllowScripts(opts.file)); return undefined; }
+  const r = allowScriptsSchema.safeParse(getNodeValue(node));
+  if (!r.success) {
+    problems.push({ level: 'error', code: 'config/invalid-entry', file: opts.file, message: `${opts.file}: "allow_scripts" must be true, false or a list of skill ids; ignored` });
+    return undefined;
+  }
+  return r.data;
 }
 
 function parseRegistries(root: Node, problems: Problem[], opts: { file: string; isLocalConfig: boolean }): RegistriesFile {
@@ -107,6 +130,10 @@ function parseRegistries(root: Node, problems: Problem[], opts: { file: string; 
     }
     const entry = parsed.data as RegistryEntry;
     if (!isLocalConfig && (entry.type === 'github-registry' || entry.type === 'http-registry')) entry.policy = false;
+    if (!isLocalConfig && (entry.type === 'github' || entry.type === 'http') && entry.allow_scripts !== undefined) {
+      delete entry.allow_scripts;
+      problems.push(untrustedAllowScripts(file, name));
+    }
     registries.push([name, entry]);
   }
   return { registries, problems, policy };
@@ -141,7 +168,10 @@ export async function loadConfig(ctx: Ctx): Promise<Config> {
     else file.problems.push({ level: 'error', code: 'config/invalid-entry', file: path, message: `${path}: invalid "library" section (${l.error.issues.map((i) => i.message).join('; ')})` });
   }
   file.problems.push(...relativeLibraryProblems(ctx, path, configuredLib));
-  return { path, exists: true, registries: file.registries, problems: file.problems, policy: file.policy, libraryDir: libraryDir(ctx, configuredLib) };
+  return {
+    path, exists: true, registries: file.registries, problems: file.problems, policy: file.policy, libraryDir: libraryDir(ctx, configuredLib),
+    ...(file.allowScripts !== undefined && { allowScripts: file.allowScripts }),
+  };
 }
 
 /** A relative library path would land wherever the process happens to run: rejected, the default is used. */

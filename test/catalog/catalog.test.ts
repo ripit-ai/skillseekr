@@ -52,6 +52,16 @@ describe('Catalog lookup', () => {
     const r = cat([reg('a'), [sk('x/solo', 'solo')]]).lookup('solo');
     expect(r.kind === 'found' && r.skill.id).toBe('x/solo');
   });
+  it('a nested skill sharing a name with its parent: the bare name is ambiguous, ids still resolve', async () => {
+    const root = await tmpDir();
+    const md = (n: string) => `---\nname: ${n}\ndescription: d\n---\n`;
+    await mkdir(join(root, 'skills/eng/tool/x/tool'), { recursive: true });
+    await writeFile(join(root, 'skills/eng/tool/SKILL.md'), md('tool'));
+    await writeFile(join(root, 'skills/eng/tool/x/tool/SKILL.md'), md('tool'));
+    const c = cat([reg('a'), await discoverSkills(root, 'skills')]);
+    expect(c.lookup('tool')).toEqual({ kind: 'ambiguous', ids: ['eng/tool', 'eng/tool/x/tool'] });
+    expect(c.lookup('eng/tool/x/tool')).toMatchObject({ kind: 'found', skill: { id: 'eng/tool/x/tool' } });
+  });
   it('duplicate bare name is ambiguous with sorted ids', () => {
     const r = cat([reg('a'), [sk('eng/tdd', 'tdd'), sk('biz/tdd', 'tdd')]]).lookup('tdd');
     expect(r).toEqual({ kind: 'ambiguous', ids: ['biz/tdd', 'eng/tdd'] });
