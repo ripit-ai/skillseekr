@@ -25,6 +25,8 @@ export interface SearchHit {
   security: { status: SecurityStatus; allowedBy?: string; allowedRules?: string[]; warnings: number };
   /** Number of quality findings (P2-R20); not security warnings. */
   quality: number;
+  /** The skill's `compatibility` frontmatter (environment it needs), when it has one. */
+  compatibility?: string;
 }
 
 /**
@@ -37,6 +39,9 @@ export function blockedReason(sec: Security): string {
     const what = 'id' in by.entry ? `id ${by.entry.id}` : `content_hash ${by.entry.content_hash}`;
     const where = by.source.kind === 'local' ? 'the local config' : `policy include "${by.source.name}"`;
     return `a block entry (${what}) in ${where}: ${by.entry.reason.trim().replace(/\.+$/, '')}`;
+  }
+  if (by?.kind === 'scripts') {
+    return `it has scripts (${by.files.join(', ')}) and allow_scripts is off; set allow_scripts for this repo or skill in your config`;
   }
   const f = sec.findings.find((x) => x.severity === 'critical');
   return f ? `${f.rule} in ${f.file}:${f.line}` : 'a critical finding';
@@ -183,6 +188,7 @@ export class Catalog {
             warnings: s.security.findings.filter((f) => f.severity === 'warning').length,
           },
           quality: s.quality.length,
+          ...(s.fields?.compatibility !== undefined && { compatibility: s.fields.compatibility }),
         });
       }
     });

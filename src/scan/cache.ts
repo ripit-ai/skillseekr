@@ -32,7 +32,8 @@ const isFinding = (f: unknown): f is Finding => {
 const isScanResult = (v: unknown): v is ScanResult => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const x = v as Record<string, unknown>;
-  return Array.isArray(x.findings) && x.findings.every(isFinding) && typeof x.critical === 'number' && typeof x.warning === 'number';
+  return Array.isArray(x.findings) && x.findings.every(isFinding) && typeof x.critical === 'number' && typeof x.warning === 'number'
+    && Array.isArray(x.scripts) && x.scripts.every((f) => typeof f === 'string');
 };
 
 /**

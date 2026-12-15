@@ -453,6 +453,21 @@ describe('blocked skills and installed-copy security', () => {
     expect((await updateInstalled(catalogOf(), ctx, { force: false, name: 'b' }))[0]).toMatchObject({ result: 'missing-from-catalog' });
   });
 
+  it('securityOfInstalled: an installed copy with scripts is judged by allow_scripts through its marker\'s registry and via', async () => {
+    const { src, ctx } = await setup();
+    const skill = await mkSkill(src, 'a', { 'SKILL.md': '---\nname: a\n---\nhi', 'scripts/run.py': 'print(1)\n' });
+    await installSkill(skill, 'project', ctx); // marker: registry "reg", via ["top", "reg"]
+    const i = await installedOf(ctx, 'a');
+    const reg = { name: 'reg', via: ['top', 'reg'], entry: {} } as unknown as ResolvedRegistry;
+    const cat = (scripts?: Policy['scripts']) => new Catalog([{ registry: reg, skills: [] }], [], [], false, { sources: [], trust: [], ...(scripts && { scripts }) });
+    expect(await securityOfInstalled(i, cat(), ctx)).toMatchObject({ status: 'blocked', blockedBy: { kind: 'scripts', files: ['scripts/run.py'] } });
+    expect((await securityOfInstalled(i, cat({ global: ['a'], local: [] }), ctx)).status).toBe('clean');
+    // The copy came through an include (via has two entries), so a local entry named "reg" does not apply.
+    expect((await securityOfInstalled(i, cat({ global: false, local: [{ registry: 'reg', value: true }] }), ctx)).status).toBe('blocked');
+    const direct = { ...i, marker: { ...i.marker, via: ['reg'] } };
+    expect((await securityOfInstalled(direct, cat({ global: false, local: [{ registry: 'reg', value: true }] }), ctx)).status).toBe('clean');
+  });
+
   it('securityOfInstalled uses the catalog cacheDir: the second scan hits the cache', async () => {
     const { src, ctx } = await setup();
     const skill = await mkSkill(src, 'a');
@@ -466,7 +481,7 @@ describe('blocked skills and installed-copy security', () => {
     const file = join(cacheDir, 'scan', RULES_VERSION, `${hash.slice(7)}.json`);
     expect(await exists(file)).toBe(true);
     // Plant a marked entry for the same hash: only a cache hit can return it.
-    await writeFile(file, JSON.stringify({ contentHash: hash, result: { findings: [{ rule: 'x/planted', severity: 'warning', file: 'SKILL.md', line: 1, message: 'm' }], critical: 0, warning: 1 } }));
+    await writeFile(file, JSON.stringify({ contentHash: hash, result: { findings: [{ rule: 'x/planted', severity: 'warning', file: 'SKILL.md', line: 1, message: 'm' }], critical: 0, warning: 1, scripts: [] } }));
     const second = await securityOfInstalled(i, cat, ctx);
     expect(first.findings.some((f) => f.rule === 'x/planted')).toBe(false);
     expect(second.findings.some((f) => f.rule === 'x/planted')).toBe(true);

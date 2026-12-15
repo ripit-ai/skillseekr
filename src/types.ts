@@ -7,13 +7,16 @@ export type Auth =
   | { type: 'bearer'; env_var: string }
   | { type: 'basic'; username_env_var: string; password_env_var: string };
 
+/** Whether skills with scripts may load: all, none, or these skill ids. Honoured only in the local config. */
+export type AllowScripts = boolean | string[];
+
 export interface GithubEntry {
   type: 'github'; owner: string; repo: string; skills_dir: string; ref: string;
-  auth: Auth; cache_enabled: boolean; description?: string; instructions?: string;
+  auth: Auth; cache_enabled: boolean; description?: string; instructions?: string; allow_scripts?: AllowScripts;
 }
 export interface HttpEntry {
   type: 'http'; url: string; skill_name: string;
-  auth: Auth; cache_enabled: boolean; description?: string; instructions?: string;
+  auth: Auth; cache_enabled: boolean; description?: string; instructions?: string; allow_scripts?: AllowScripts;
 }
 export interface GithubRegistryEntry {
   type: 'github-registry'; owner: string; repo: string; ref: string; path: string;
@@ -35,5 +38,7 @@ export interface RegistriesFile {
   registries: Array<[name: string, entry: RegistryEntry]>;
   problems: Problem[];
   policy: PolicyBlock;
+  /** Top-level allow_scripts; set only from the local config. */
+  allowScripts?: AllowScripts;
 }
 export interface Config extends RegistriesFile { path: string; exists: boolean; libraryDir: string /* absolute */ }

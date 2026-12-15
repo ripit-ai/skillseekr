@@ -31,7 +31,7 @@ export function registerScan(program: Command, cli: Cli): void {
       else if (results.length === 0) cli.io.out('no skills found to scan\n');
       else {
         for (const r of results) {
-          cli.io.out(`${r.status.toUpperCase()}  ${r.skill}  (${r.target})  ${r.dir}\n`);
+          cli.io.out(`${r.status.toUpperCase()}  ${r.skill}  (${r.target})  ${r.dir}${r.scripts.length > 0 ? '  (has scripts)' : ''}\n`);
           for (const f of r.findings) cli.io.out(`  [${f.severity}] ${findingLine(f)}\n`);
           for (const f of r.quality) cli.io.out(`  [quality] ${findingLine(f)}\n`);
         }
