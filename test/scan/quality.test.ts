@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverSkills } from '../../src/catalog/discover.js';
 import { nearDuplicates, qualityFindings } from '../../src/scan/quality.js';
 import { SKILL_SCAN_BUDGET } from '../../src/scan/scan.js';
+import { SCAN_BUDGET_MS, SCAN_TEST_TIMEOUT_MS } from './timeBudget.js';
 import { materializeSkillyard } from '../fixtures/rules/make-secrets.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -221,6 +222,23 @@ describe('Agent Skills spec rules (warnings)', () => {
     const notClosed = await spec({ body: '```\nx\n``` not a close\n[guide](references/guide.md)\n```\n', files });
     expect(rules(notClosed)).not.toContain('quality/reference-chain');
   });
+
+  const N = 200_000;
+  const timed = async (o: Parameters<typeof spec>[0]) => {
+    const t = Date.now();
+    await spec(o);
+    return Date.now() - t;
+  };
+  it('stays linear: a license of one long run of dots', async () => {
+    expect(await timed({ front: `license: "${'.'.repeat(N)}x"\n` })).toBeLessThan(SCAN_BUDGET_MS);
+  }, SCAN_TEST_TIMEOUT_MS);
+  it('stays linear: a linked Markdown file that is one long line of [', async () => {
+    expect(await timed({ body: 'See [ref](ref.md).\n', files: { 'ref.md': '['.repeat(N) } })).toBeLessThan(SCAN_BUDGET_MS);
+  }, SCAN_TEST_TIMEOUT_MS);
+  it('stays linear: a SKILL.md line of unclosed link targets', async () => {
+    expect(await timed({ body: `${'[](<'.repeat(N / 4)}\n` })).toBeLessThan(SCAN_BUDGET_MS);
+    expect(await timed({ body: `${'[](a'.repeat(N / 4)}\n` })).toBeLessThan(SCAN_BUDGET_MS);
+  }, SCAN_TEST_TIMEOUT_MS);
 
   it('http-missing-files: an http skill that refers to local files gets one warning, and no broken-reference', async () => {
     const f = await spec({ http: true, body: 'Run `scripts/fill.py`.\nSee [ref](references/a.md).\n' });
