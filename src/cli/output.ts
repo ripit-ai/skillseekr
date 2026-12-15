@@ -45,7 +45,7 @@ export const overrodeText = (o: { registry: string; via: string[] }): string => 
 
 export const errorProblems = (ps: Problem[]): Problem[] => ps.filter((p) => p.level === 'error');
 
-const problemLine = (p: Problem): string => `${p.registry ? `${p.registry}: ` : ''}${p.message.replace(/\s*\n\s*/g, ' ')}`;
+const problemLine = (p: Problem): string => printable(`${p.registry ? `${p.registry}: ` : ''}${p.message.replace(/\s*\n\s*/g, ' ')}`);
 
 /** Error-level problems (one line each) and the stale warning go to stderr, never stdout. */
 export function reportProblems(io: Io, problems: Problem[], stale: boolean): void {

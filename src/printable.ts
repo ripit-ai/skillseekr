@@ -4,3 +4,6 @@
  */
 export const printable = (s: string): string =>
   s.replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
+/** printable, keeping line breaks. */
+export const printableLines = (s: string): string => s.split('\n').map(printable).join('\n');

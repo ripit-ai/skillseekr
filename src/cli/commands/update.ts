@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { printable } from '../../printable.js';
 import { runUpdate, type UpdateReport } from '../../library/update.js';
 import { CliError, errorProblems, isJson, printJson, reportProblems, table, type Cli, type Io } from '../output.js';
 
@@ -20,7 +21,7 @@ export function printInstallResults(io: Io, report: UpdateReport, o: { text: boo
       if (installs.some((r) => r.result === 'skipped-modified')) io.out('modified installs were skipped; use --force to overwrite them\n');
     } else if (o.none) io.out('no skills installed\n');
   }
-  for (const f of installs.filter((r) => r.result === 'failed' || r.result === 'blocked')) io.err(`${f.name}: ${f.message} (${f.dir})\n`);
+  for (const f of installs.filter((r) => r.result === 'failed' || r.result === 'blocked')) io.err(printable(`${f.name}: ${f.message} (${f.dir})`) + '\n');
   if (installs.some((r) => r.result === 'missing-from-catalog')) {
     io.err("hint: some installed skills are no longer in the catalog (registry removed, renamed or failing); check 'skillseekr registries'\n");
   }
